@@ -1,3 +1,4 @@
+import { Camera } from "./Camera.tsx";
 // Start a task like a new session in Claude Code desktop: a big composer in the middle, folder and model in its bar.
 import { type Draft, type DraftFile, openDraft, read, saveDraft, shownError, write } from './newdraft.ts';
 import { modKey } from './keys.ts';
@@ -26,7 +27,7 @@ import { PickPopover, RepeatPicker } from './Repeat.tsx';
 import { useT } from './i18n.ts';
 import { Notice, Empty, Chip, Button, IconButton, Kbd, SkeletonRows } from "./ui.tsx";
 import { Input } from "./components/ui/input.tsx";
-import { Textarea } from "./components/ui/textarea.tsx";
+import { ChatComposer } from "./ChatComposer.tsx";
 import { chipClass } from "./ui/classes.ts";
 
 const NEW_FILES = keptKey('new');
@@ -110,7 +111,7 @@ export function FolderPicker({ folders, current, onPick, onClose, loading = fals
       />
       <div className="pick-list" ref={listRef}>
         {rows.length === 0 && !loading && <Empty>{tr('No folder matches.')}</Empty>}
-        {loading && !q.trim() && <SkeletonRows rows={4} label={tr('Loading…')} />}
+        {loading && !q.trim() && <SkeletonRows rows={4} leading="icon" label={tr('Loading…')} />}
         {rows.map((r, i) => {
           const isAuto = r.path === AUTO_FOLDER;
           const section = r.typed || isAuto ? '' : r.recent ? 'Recent' : 'Repositories';
@@ -155,7 +156,7 @@ export type NewTask = {
 
 /** `developer` (web/features.ts): folders, branches and places show. Off: the agent picks the folder by itself and the
  *  chips are the person's projects (the sidebar's own folders) instead of folders on disk. */
-export function NewSession({ onCancel, onStart, waiting, onTake, developer = true, projects = [], initialProject = null }: { onCancel: () => void; onStart: (n: NewTask) => void; waiting: Draft[]; onTake: (draft: Draft) => void; developer?: boolean; projects?: SidebarProject[]; initialProject?: string | null }) {
+export function NewSession({ onCancel, onStart, waiting, voiceOutbox = [], discardVoice, onTake, developer = true, projects = [], initialProject = null }: { onCancel: () => void; onStart: (n: NewTask) => void; waiting: Draft[]; voiceOutbox?: NewTask[]; discardVoice?: (id: string) => void; onTake: (draft: Draft) => void; developer?: boolean; projects?: SidebarProject[]; initialProject?: string | null }) {
   const [draft] = useState(() => openDraft(read(NEW_FILES) ? [] : waiting, initialProject));
   const nextDraft = waiting.find((d) => d !== draft);
   const [prompt, setPrompt] = useState(draft.text);
@@ -504,6 +505,13 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
       <div className="ns-head">{incognito ? tr('Incognito chat') : project ? tr('New chat in {project}', { project }) : tr('New chat')}</div>
       <div className="ns-center">
         <div className="ns-stack">
+          {voiceOutbox.map((item) => (
+            <Notice key={item.task.id} tone="danger">
+              {tr('Not sent')} · {item.task.title}
+              <Button size="sm" variant="ghost" onClick={() => onStart(item)}>{tr('Retry')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => discardVoice?.(item.task.id)}>{tr('Delete')}</Button>
+            </Notice>
+          ))}
           <h2 className="ns-title">{incognito ? tr('What should the incognito agent do?') : tr('What should the agent do?')}</h2>
           {(!incognito || starters.length > 0) && (
             <div className="ns-chips" role="group" aria-label={tr('Options')}>
@@ -595,62 +603,72 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
             </div>
           )}
           <div className="new-inner ns-bottom">
-            <div ref={composerRef} className={`composer big ${incognito ? 'incognito' : ''}${voice.recording ? ' voicing' : ''}`}>
-              {files.chips}
-              {files.picker}
-              {folderPick && (
-                <FolderRefPicker
-                  base={cwd === AUTO_FOLDER ? '' : cwd}
-                  onPick={insertFolderRef}
-                  onClose={() => {
-                    setFolderPick(null);
-                    requestAnimationFrame(() => textRef.current?.focus());
-                  }}
-                />
-              )}
-              <Textarea
-                bare
-                ref={textRef}
-                className={liveText && !prompt ? 'has-live' : undefined}
-                onPaste={files.onPaste}
-                autoFocus
-                value={prompt}
-                rows={Math.min(14, Math.max(3, prompt.split('\n').length + 1))}
-                placeholder={tr('Describe what to do')}
-                onChange={(e) => {
-                  setPrompt(e.target.value);
-                  // "@" at the start of a word opens the folder picker (folderrefs.ts), as in the reply box.
-                  const ne = e.nativeEvent as InputEvent;
-                  const at = ne.inputType === 'insertText' && ne.data === '@' ? atTrigger(e.target.value, e.target.selectionStart) : -1;
-                  if (at >= 0) setFolderPick({ from: at, to: at + 1 });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    void submit();
-                  }
-                }}
-              />
-              <VoiceLive text={liveText} onFocus={() => textRef.current?.focus()} />
-              <RefChips
-                target={textRef}
-                text={prompt}
-                images={files.previews}
-                picks={files.pickNames}
-                onMove={(text, caret) => {
-                  setPrompt(text);
-                  requestAnimationFrame(() => {
-                    textRef.current?.focus();
-                    textRef.current?.setSelectionRange(caret, caret);
-                  });
-                }}
-              />
-              <VoiceError voice={voice} />
-              <div className="composer-bar">
-                <span className="bar-left">
+            <ChatComposer
+              composerRef={composerRef}
+              className={`big ${incognito ? 'incognito' : ''}${voice.recording ? ' voicing' : ''}`.trim()}
+              textareaRef={textRef}
+              textareaClassName={liveText && !prompt ? 'has-live' : undefined}
+              onPaste={files.onPaste}
+              autoFocus
+              value={prompt}
+              rows={Math.min(14, Math.max(3, prompt.split('\n').length + 1))}
+              placeholder={tr('Describe what to do')}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                // "@" at the start of a word opens the folder picker (folderrefs.ts), as in the reply box.
+                const ne = e.nativeEvent as InputEvent;
+                const at = ne.inputType === 'insertText' && ne.data === '@' ? atTrigger(e.target.value, e.target.selectionStart) : -1;
+                if (at >= 0) setFolderPick({ from: at, to: at + 1 });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void submit();
+                }
+              }}
+              top={
+                <>
+                  {files.chips}
+                  {files.picker}
+                  {folderPick && (
+                    <FolderRefPicker
+                      base={cwd === AUTO_FOLDER ? '' : cwd}
+                      onPick={insertFolderRef}
+                      onClose={() => {
+                        setFolderPick(null);
+                        requestAnimationFrame(() => textRef.current?.focus());
+                      }}
+                    />
+                  )}
+                </>
+              }
+              afterText={
+                <>
+                  <VoiceLive text={liveText} onFocus={() => textRef.current?.focus()} />
+                  <RefChips
+                    target={textRef}
+                    text={prompt}
+                    images={files.previews}
+                    picks={files.pickNames}
+                    onMove={(text, caret) => {
+                      setPrompt(text);
+                      requestAnimationFrame(() => {
+                        textRef.current?.focus();
+                        textRef.current?.setSelectionRange(caret, caret);
+                      });
+                    }}
+                  />
+                  <VoiceError voice={voice} />
+                </>
+              }
+              leftClassName="bar-left"
+              rightClassName="bar-right"
+              left={
+                <>
                   <IconButton size="sm" onClick={files.pick} tip={tr('Attach files (or drop or paste them)')} label={tr('Attach files')}>
                     <I.clip />
                   </IconButton>
+                  <Camera add={files.add} />
                   {!incognito && developer && (
                     <PickPopover
                       below
@@ -687,8 +705,10 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
                     </span>
                   )}
                   {info && !info.exists && !incognito && <span className="pill flat bad">{tr('Folder not found')}</span>}
-                </span>
-                <span className="bar-right">
+                </>
+              }
+              right={
+                <>
                   {!incognito && developer && places && places.length > 1 && (
                     <PickPopover
                       below
@@ -763,9 +783,9 @@ export function NewSession({ onCancel, onStart, waiting, onTake, developer = tru
                       <I.arrowUp />
                     </Button>
                   )}
-                </span>
-              </div>
-            </div>
+                </>
+              }
+            />
             {error && <Notice tone="danger" inline className="new-error">{error}</Notice>}
             {nextDraft && (
               <Notice tone="info" inline className="new-error">

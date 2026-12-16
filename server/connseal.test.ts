@@ -318,6 +318,15 @@ test('a denial on the device denies the task request; closing the task request c
   const g2 = v.request({ person: 'ann', taskId: t.id, taskTitle: 'x', account: v.kitAccountsOf('ann').find((a) => a.connector === 'gmail')!, mode: 'write', reason: 'send mail' });
   v.endTaskGrants(t.id);
   assert.equal(sl.getLoginGrant(g2.linked!)!.state, 'denied');
+  // The phone apps read every `mint` in their list as the device's boxes, and one they cannot read drops the whole
+  // list: a request that is over carries none, so an open one next to it still shows and approves.
+  const g3 = v.request({ person: 'ann', taskId: t.id, taskTitle: 'x', account: v.kitAccountsOf('ann').find((a) => a.connector === 'gmail')!, reason: 'read again' });
+  const view = sl.phoneView('ann').grants as unknown as { id: string; state: string; mint?: Record<string, unknown> | null }[];
+  for (const id of [g.linked!, g2.linked!]) assert.equal(view.find((x) => x.id === id)!.mint, undefined, 'a denied request: no mint');
+  const open = view.find((x) => x.id === g3.linked!)!;
+  assert.equal(open.state, 'pending');
+  assert.ok(cm.readMint(open.mint), 'the open one: the boxes the phone reads');
+  for (const x of view) if (x.mint) for (const k of ['vault', 'item', 'name', 'box', 'keep']) assert.ok(k in x.mint, `every mint the phone gets has ${k}`);
 });
 
 test('the computer approves the same way; a rotated refresh token is sealed again on the device, in place, without history', async () => {
@@ -386,6 +395,10 @@ test('a sign-in sealed before (in the vault that asks): its next request moves i
   assert.equal(lg.mint?.vault, keys.slug);
   assert.ok(lg.mint?.moveTo, 'it moves');
   assert.deepEqual(lg.vaults, [], 'its vault\'s key is not released for it');
+  // A second chat asks for the same sign-in before the first approval moved it.
+  const t2 = store.createTask({ prompt: 'p', cwd: '/tmp', model: 'm', owner: 'ann' } as Parameters<typeof store.createTask>[0]);
+  const g2 = v.request({ person: 'ann', taskId: t2.id, taskTitle: 'y', account: v.kitAccountsOf('ann').find((a) => a.connector === 'drive')!, reason: 'read more files' });
+  assert.equal(sl.getLoginGrant(g2.linked!)!.mint?.vault, keys.slug);
   await approveOn('ann', lg, 'computer');
   assert.equal(v.accessOf(g.id)!.cred!.minted!.accessToken.startsWith('AT-'), true);
   const now = cs.credItem('ann', 'drive')!;
@@ -393,7 +406,15 @@ test('a sign-in sealed before (in the vault that asks): its next request moves i
   assert.equal(now.item.id, lg.mint!.moveTo?.id ?? now.item.id);
   assert.equal(pw.itemsOf('ann', keys.slug).some((i: { id: string }) => i.id === old.id), false, 'the old item went');
   assert.equal(signinValue('ann', 'drive').mint.refreshToken, `${TOKEN}-old-refresh`);
+  // The second request points where the sign-in is now (no move of its own), so the phone gets its boxes and approves.
+  const lg2 = sl.getLoginGrant(g2.linked!)!;
+  assert.deepEqual({ vault: lg2.mint?.vault, id: lg2.mint?.id, moveTo: lg2.mint?.moveTo }, { vault: now.vault.slug, id: now.item.id, moveTo: undefined });
+  assert.ok(cm.readMint((sl.phoneView('ann').grants.find((x) => x.id === lg2.id) as unknown as { mint: unknown }).mint), 'the phone gets its boxes');
+  await approveOn('ann', lg2, 'phone');
+  assert.equal(v.accessOf(g2.id)!.cred!.minted!.accessToken.startsWith('AT-'), true);
+  assert.equal(cs.credItem('ann', 'drive')!.item.id, now.item.id, 'still the one sign-in');
   v.end('ann', g.id);
+  v.end('ann', g2.id);
 });
 
 test('a sign-in sealed before it carried a mint part: the device builds it from the token file, mints and moves it', async () => {

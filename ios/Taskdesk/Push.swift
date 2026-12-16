@@ -479,9 +479,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in Push.shared.didFail(error) }
     }
 
-    /// iPhone: portrait, except while the media viewer is open (Orientation). iPad: every way.
+    /// A wide window (the open iPhone Duo, an iPad) turns every way; a narrow one stays upright except in the media viewer
+    /// (Orientation in MediaViewer.swift).
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        if UIDevice.current.userInterfaceIdiom == .pad { return .all }
-        return MainActor.assumeIsolated { Orientation.landscapeAllowed } ? .allButUpsideDown : .portrait
+        MainActor.assumeIsolated { Orientation.mask(for: window) }
     }
 }

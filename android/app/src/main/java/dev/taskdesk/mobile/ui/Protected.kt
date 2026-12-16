@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -224,7 +225,7 @@ fun ProtectedScreen(vm: VaultModel, isServer: Boolean = false, offline: Boolean 
                 value = if (keysNeed > 0) tr("{n} need you", "n" to keysNeed) else tr("Keys for programs and connectors"),
             ) { keys = true }
         }
-        if (pg == null) { if (error == null) item { SkeletonRows(4) }; return@Page }
+        if (pg == null) { if (error == null) item { SkeletonRows(4, leading = SkeletonLeading.ICON, trailing = SkeletonTrailing.CHEVRON) }; return@Page }
         passwordsSection(passwords) { vault = it }
         val w = web?.takeIf { it.available }
         if (w != null) item { VaultActions(vm, w) { reloadWeb() } }
@@ -1030,9 +1031,20 @@ fun ApprovalPopup(vm: VaultModel) {
     val all = vm.pending(page)
     val shown = all.filter { it.id !in later }.let { l -> front?.let { f -> l.sortedBy { if (it.id == f || it.id.substringAfter(':') == f) 0 else 1 } } ?: l }
     val r = result
-    if (r != null && shown.none { it.id == r.first }) {
-        AlertDialog(onDismissRequest = { vm.result.value = null }, title = { Text(if (r.second.ok) tr("Done") else tr("Not done")) }, text = { Text(r.second.text) },
-            confirmButton = { TextButton(onClick = { vm.result.value = null }) { Text("OK") } })
+    if (r != null && (vm.canRetry(r.first) || shown.none { it.id == r.first })) {
+        val retry = vm.canRetry(r.first)
+        val close = {
+            if (busy == null) {
+                if (retry) vm.putOff(r.first)
+                vm.dismissResult()
+            }
+        }
+        AlertDialog(onDismissRequest = close, title = { Text(if (r.second.ok) tr("Done") else tr("Not done")) }, text = { Text(r.second.text) },
+            dismissButton = { if (retry) TextButton(onClick = close, enabled = busy == null) { Text(tr("Later")) } },
+            confirmButton = {
+                if (retry) TextButton(onClick = vm::retryApproval, enabled = busy == null) { Text(tr("Try again"), modifier = Modifier.busy(busy == r.first)) }
+                else TextButton(onClick = close) { Text("OK") }
+            })
         return
     }
     // The request on screen stays exactly as first shown until it is decided or gone: a refresh never swaps it (or its
@@ -1123,18 +1135,22 @@ fun ApprovalPopup(vm: VaultModel) {
 
 /** A task's open approvals as a card in its chat (ios ApprovalsCard): its button brings the request to the popup. */
 @Composable
-fun ApprovalsCard(items: List<Pending>, onShow: (String) -> Unit) {
+fun ApprovalsCard(items: List<Pending>, onShow: (String) -> Unit, denyFromCard: (Pending) -> Unit, busy: String?) {
     if (items.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEach { i ->
-            RaisedCard(i.title, strong = true) {
+            RaisedCard(i.title, strong = true, trailing = {
+                IconButton(onClick = { denyFromCard(i) }, enabled = busy == null) {
+                    Icon(Icons.Filled.Close, tr("Deny"), modifier = Modifier.busy(busy == i.id))
+                }
+            }) {
                 Text(when (i) {
                     is Pending.Login -> listOfNotNull(if (i.g.kind == "change") i.g.lines?.firstOrNull() else null, i.g.reason).joinToString(" · ")
                     is Pending.Connector -> i.g.reason
                     is Pending.Sms -> i.r.reason
                     is Pending.Mac -> i.g.reason
                 }, style = MaterialTheme.typography.bodySmall, maxLines = 3)
-                Button(onClick = { onShow(i.id) }, modifier = Modifier.fillMaxWidth()) { Text(if (i is Pending.Sms) tr("Enter the SMS code") else tr("Approve")) }
+                Button(onClick = { onShow(i.id) }, enabled = busy == null, modifier = Modifier.fillMaxWidth()) { Text(if (i is Pending.Sms) tr("Enter the SMS code") else tr("Approve")) }
             }
         }
     }

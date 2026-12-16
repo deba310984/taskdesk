@@ -20,8 +20,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
@@ -223,6 +221,8 @@ fun TaskListScreen(
     /** A project heading's menu: its page, and New task in it. */
     onOpenProject: ((String) -> Unit)? = null,
     onNewInProject: ((String) -> Unit)? = null,
+    /** The filter menu's Sort into: one list ("list") or by projects ("folders"), the person's own setting. */
+    onSort: (String) -> Unit = {},
     /** The server browser's live view (the globe in the top bar); null: this server has none for me. */
     onBrowser: (() -> Unit)? = null,
     /** Settings › App › Sidebar: whether the Later and Scheduled tiles show under Chats on this device. */
@@ -244,7 +244,7 @@ fun TaskListScreen(
     // Shared server: Mine or Everyone (web/team.ts filterTasks); a teammate's tasks show only under Everyone.
     val shown = TeamRule.filter(tasks, who, viewer)
     val everyone = viewer.shared && who == Who.ALL
-    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
     val want = if (pick != null) dev.taskdesk.mobile.ShareTargets.words(query) else emptyList()
     Scaffold(
         containerColor = p.bg,
@@ -267,6 +267,7 @@ fun TaskListScreen(
             ) else TopAppBar(
                 title = { if (servers != null) ServerSwitcher(servers) else Text(tr("Chats"), fontWeight = FontWeight.SemiBold) },
                 actions = {
+                    ListFilterMenu(who = who, onWho = onWho, whoShown = whoShown, projects = projects, onSort = onSort)
                     if (onBrowser != null) IconButton(onClick = onBrowser) { Icon(Glyphs.Globe, tr("Server browser"), tint = p.inkMuted) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.bg),
@@ -288,11 +289,7 @@ fun TaskListScreen(
                     }
                     HorizontalDivider(color = p.line)
                 }
-                androidx.compose.material3.OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
-                    placeholder = { Text(tr("Search chats")) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
-                )
+                SearchField(query, { query = it }, tr("Search chats"), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
             val labels = segments.map { s ->
                 val count = if (s == Segment.ACTIVE) shown.count { TeamRule.viewFor(it, viewer) == View.INPUT } else 0
@@ -311,7 +308,8 @@ fun TaskListScreen(
                     }
                 }
             }
-            if (whoShown) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 4.dp)) {
+            // The list itself has the switch in its filter menu (top right); "Share to…" keeps it here.
+            if (whoShown && pick != null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 4.dp)) {
                 Who.entries.forEachIndexed { i, w ->
                     SegmentedButton(selected = who == w, onClick = { onWho(w) }, shape = SegmentedButtonDefaults.itemShape(i, Who.entries.size), icon = {}) {
                         Text(w.label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
@@ -348,7 +346,7 @@ fun TaskListScreen(
                         val seen = if (pick != null || offline || t.status == "archived") null else onSeen
                         SwipeRow(t, if (own) onRowAction else null, Pins.isPinned(t, pinWho), pin, unread, seen) { menu ->
                             val offerFrom = if (dev.taskdesk.mobile.Cards.offeredToMe(t.ownerOffer, t.status, viewer.person)) (t.ownerOffer?.from?.let { people[it]?.name ?: it } ?: "") else null
-                            TaskRow(t, v, unread = unread, owner = if (offerFrom != null) null else dev.taskdesk.mobile.PeopleRules.rowOwner(t, viewer, people, everyone), offerFrom = offerFrom, onClick = { onOpen(t.id) }, onLongClick = menu)
+                            TaskRow(t, v, unread = unread, owner = if (offerFrom != null) null else dev.taskdesk.mobile.PeopleRules.rowOwner(t, viewer, people, everyone), offerFrom = offerFrom, query = query, onClick = { onOpen(t.id) }, onLongClick = menu)
                         }
                         HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 16.dp))
                     }
@@ -360,9 +358,10 @@ fun TaskListScreen(
                     // The Archive's first page still loads: its loading rows show below, not "Nothing archived."
                     val archiveWaits = segment == Segment.ARCHIVE && archiveMore && want.isEmpty()
                     if (loaded && !archiveWaits && sections.all { it.rows.isEmpty() } && botRows.isEmpty()) item(key = "empty") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
+                        if (want.isNotEmpty()) SearchEmpty(query, tr("chats"), { query = "" })
+                        else Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
                             Text(
-                                if (want.isNotEmpty()) tr("No chat matches “{query}”.", "query" to query.trim()) else when (segment) {
+                                when (segment) {
                                     Segment.ACTIVE -> if (everyone) tr("Nothing waits for anyone.") else tr("Nothing needs you.")
                                     Segment.WORKING -> tr("No agent at work.")
                                     Segment.LATER -> tr("No reminders.")
@@ -402,7 +401,12 @@ fun TaskListScreen(
                     // when the Archive opens). Its key changes with each page, so the next end loads again.
                     if (segment == Segment.ARCHIVE && (archiveMore || rows.isEmpty())) item(key = "archive-more-${tasks.size}") {
                         androidx.compose.runtime.LaunchedEffect(tasks.size) { onArchiveMore() }
-                        if (archiveMore) SkeletonRows(if (rows.isEmpty()) 5 else 2)
+                        if (archiveMore) Column {
+                            repeat(if (rows.isEmpty()) 5 else 2) { i ->
+                                TaskRowSkeleton(i)
+                                HorizontalDivider(color = p.line, modifier = Modifier.padding(start = 16.dp))
+                            }
+                        }
                     }
                     botsSection(botRows, botFolds, onOpen)
                     // Under the chats: Later, Scheduled and Archived as one row of tiles (respecting Settings › App › Sidebar).
@@ -523,6 +527,8 @@ private fun SwipeRow(
 ) {
     var menu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    var delete by remember(t.id) { mutableStateOf(false) }
+    if (delete && act != null) DeleteChatDialog(t, { delete = false }) { act(t, "delete") }
     val pinItem: @Composable () -> Unit = {
         if (pin != null) DropdownMenuItem(text = { Text(if (pinned) tr("Unpin") else tr("Pin")) }, onClick = { menu = false; pin(t, !pinned) })
         if (seen != null) DropdownMenuItem(text = { Text(if (unread) tr("Mark as read") else tr("Mark as unread")) }, onClick = { menu = false; seen(t, !unread) })
@@ -573,11 +579,12 @@ private fun SwipeRow(
             actions.trailing?.let { (name, label) ->
                 DropdownMenuItem(text = { Text(rowActionLabel(label)) }, onClick = { menu = false; act(t, name) })
             }
+            DropdownMenuItem(text = { Text(tr("Delete"), color = p.danger) }, onClick = { menu = false; delete = true })
         }
     }
 }
 
-/** A loading row: the shape of a task row (dot, title, a line, the folder), with the shared shimmer (Loading.kt). */
+/** A loading row: the shape of a task row (dot, title, badge/folder and right time), with the shared shimmer (Loading.kt). */
 @Composable
 private fun TaskRowSkeleton(index: Int) {
     val widths = listOf(0.72f, 0.55f, 0.84f, 0.62f, 0.78f, 0.5f)
@@ -585,9 +592,13 @@ private fun TaskRowSkeleton(index: Int) {
         Skeleton(Modifier.padding(top = 4.dp), width = 8.dp, height = 8.dp, radius = 4.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Skeleton(Modifier.fillMaxWidth(widths[index % widths.size]), height = 14.dp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Skeleton(Modifier.fillMaxWidth(widths[index % widths.size]), height = 14.dp) }
+                Spacer(Modifier.width(10.dp))
+                Skeleton(width = 34.dp, height = 11.dp)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (index % 3 == 0) Skeleton(width = 54.dp, height = 14.dp)
+                if (index % 3 == 0) Skeleton(width = 54.dp, height = 14.dp, radius = 7.dp)
                 Skeleton(width = 70.dp, height = 11.dp)
             }
         }
@@ -596,10 +607,11 @@ private fun TaskRowSkeleton(index: Int) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.taskdesk.mobile.api.PersonItem? = null, offerFrom: String? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+internal fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.taskdesk.mobile.api.PersonItem? = null, offerFrom: String? = null, query: String = "", onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     val p = LocalPalette.current
     val text = RowStatus.text(t, v)
     val since = if (t.busy) t.turnStartedAt else null
+    val title = highlighted(RowStatus.title(t), query, searchHitColor())
     // One line, like the desktop sidebar: the icon, the title, a robot glyph for a Bot, then the run time while it works.
     // The task open beside the list on a wide screen is shaded (WideFrame.kt).
     Row(
@@ -611,7 +623,7 @@ internal fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.t
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A handover offered to me: the handover mark instead of the status mark (web/takeover.ts offeredToMe).
-        if (offerFrom != null) Icon(Glyphs.Handover, null, tint = p.info, modifier = Modifier.size(20.dp)) else RowMark(RowStatus.mark(RowStatus.input(t, v)))
+        if (offerFrom != null) StatusMark(StatusKind.HANDOVER) else RowMark(RowStatus.mark(RowStatus.input(t, v)))
         Spacer(Modifier.width(12.dp))
         owner?.let { OwnerBadge(it); Spacer(Modifier.width(6.dp)) }
         // Priority: an amber bolt before the title, and how long it still lasts when it has an end.
@@ -621,20 +633,18 @@ internal fun TaskRow(t: TaskItem, v: View, unread: Boolean = false, owner: dev.t
             Spacer(Modifier.width(4.dp))
         }
         if (offerFrom != null) Column(Modifier.weight(1f)) {
-            Text(RowStatus.title(t), fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(tr("From {name} · take it over?", "name" to offerFrom), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = p.info, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else Text(RowStatus.title(t), fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        } else Text(title, fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.Medium, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (priority) Priority.left(t)?.let { left ->
             Text(left, style = MaterialTheme.typography.labelSmall, color = p.amber, fontWeight = FontWeight.Medium, maxLines = 1)
         }
         if (since != null) {
             Box(Modifier.width(58.dp), contentAlignment = Alignment.CenterEnd) { RunTime(since.toLong()) }
         }
-        if (t.bot != null) Icon(Glyphs.SmartToy, null, tint = VIOLET, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+        if (t.bot != null) Icon(Glyphs.SmartToy, null, tint = p.inkMuted, modifier = Modifier.padding(start = 6.dp).size(16.dp))
     }
 }
-
-private val VIOLET = Color(0xFF8B5CF6)
 
 /** How long a working task's turn has run (12m 04s), ticking once a second. */
 @Composable
@@ -647,56 +657,21 @@ private fun RunTime(since: Long) {
     Text(text, style = MaterialTheme.typography.labelSmall, color = p.inkFaint, maxLines = 1, softWrap = false)
 }
 
-/** 0..1 for dot [dot] at wall-clock [ms]: a smooth up and down every 1.6 s, a dot every 0.2 s later. */
-internal fun rowWave(ms: Long, dot: Int): Float {
-    val period = 1600.0
-    var p = ((ms - dot * 200L) % 1600L) / period
-    if (p < 0) p += 1.0
-    val tri = if (p < 0.5) p * 2 else (1 - p) * 2
-    return (tri * tri * (3 - 2 * tri)).toFloat()
-}
-
-/** Three waving dots: the app's one sign that an agent works (a task row's mark, the chat's Working line). The wave
- * runs on the wall clock, not on each view's own start, so every working sign waves in step (web `RowMark`: 1.6 s, a
- * dot every 0.2 s). */
-@Composable
-fun WorkWave(modifier: Modifier = Modifier) {
-    val p = LocalPalette.current
-    var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { withFrameNanos { now = System.currentTimeMillis() } } }
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-        for (i in 0..2) {
-            val w = rowWave(now, i)
-            Box(Modifier.offset(y = (-3f * w).dp).size(5.dp).background(p.live.copy(alpha = 0.3f + 0.7f * w), CircleShape))
-        }
-    }
-}
-
-/** The status icon at the start of a task row (web/rowstatus.ts `rowMark`; the desktop's Lucide icons, drawn with the
- * nearest Material ones): a circle ? when it is the person's turn, a key for a passkey, a circled check when done, an
- * alert circle for an error, a gauge for a limit, three waving dots while it works. No filled disc. */
 @Composable
 private fun RowMark(mark: RowStatus.Mark) {
-    val p = LocalPalette.current
-    val box = Modifier.size(26.dp)
-    if (mark == RowStatus.Mark.WORKING) {
-        WorkWave(box)
-        return
-    }
-    val (icon, tint) = when (mark) {
-        RowStatus.Mark.QUESTION -> Glyphs.Help to Color(0xFF2F7CF6)
-        RowStatus.Mark.PASSKEY -> Glyphs.Key to VIOLET
-        RowStatus.Mark.ERROR -> Glyphs.ErrorCircle to p.danger
-        RowStatus.Mark.LIMIT -> Glyphs.Speed to p.amber
-        RowStatus.Mark.DONE -> Glyphs.CheckCircle to p.inkFaint
-        RowStatus.Mark.LATER -> Glyphs.Schedule to p.inkMuted
-        RowStatus.Mark.WORKFLOW -> Glyphs.Repeat to p.inkMuted
-        RowStatus.Mark.ARCHIVED -> Glyphs.Archive to p.inkMuted
-        else -> Glyphs.CheckCircle to p.inkFaint
-    }
-    Box(box, contentAlignment = Alignment.Center) { Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp)) }
+    StatusMark(when (mark) {
+        RowStatus.Mark.WORKING -> StatusKind.WORKING
+        RowStatus.Mark.QUESTION -> StatusKind.ASKS
+        RowStatus.Mark.PASSKEY -> StatusKind.APPROVE
+        RowStatus.Mark.ERROR -> StatusKind.FAILED
+        RowStatus.Mark.LIMIT -> StatusKind.LIMIT
+        RowStatus.Mark.DONE -> StatusKind.DONE
+        RowStatus.Mark.LATER -> StatusKind.LATER
+        RowStatus.Mark.WORKFLOW -> StatusKind.WORKFLOW
+        RowStatus.Mark.ARCHIVED -> StatusKind.ARCHIVED
+        RowStatus.Mark.IDLE -> StatusKind.IDLE
+    })
 }
-
 
 /** A segmented control whose segments are as wide as their labels need (weight by length), for five segments on a phone. */
 @Composable
@@ -801,4 +776,63 @@ private fun ServerSwitcher(servers: ServerChoice) {
             )
         }
     }
+}
+
+/** The Chats list's filter (top right), the desktop sidebar's menu (web/SideSort.tsx) on the phone: Show (Only mine or
+ *  Everyone, on a shared server with Only my tasks off) and Sort into (One list or Projects, while the person has
+ *  projects; the same setting as the computer). Tinted while not at the defaults; nothing to pick, no button. */
+@Composable
+private fun ListFilterMenu(who: Who, onWho: (Who) -> Unit, whoShown: Boolean, projects: dev.taskdesk.mobile.ProjectsInfo?, onSort: (String) -> Unit) {
+    val p = LocalPalette.current
+    val hasProjects = projects?.projects?.isNotEmpty() == true
+    if (!whoShown && !hasProjects) return
+    val sort = if (projects?.sort == "folders") "folders" else "list"
+    val active = (whoShown && who == Who.ALL) || (hasProjects && sort == "folders")
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Glyphs.Filter, tr("Sort and filter chats"), tint = if (active) p.info else p.inkMuted) }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (whoShown) {
+                FilterHead(tr("Show"))
+                FilterItem(tr("Only mine"), who == Who.MINE) { open = false; onWho(Who.MINE) }
+                FilterItem(tr("Everyone"), who == Who.ALL) { open = false; onWho(Who.ALL) }
+            }
+            if (hasProjects) {
+                if (whoShown) androidx.compose.material3.HorizontalDivider()
+                FilterHead(tr("Sort into"))
+                FilterItem(tr("One list"), sort == "list") { open = false; onSort("list") }
+                FilterItem(tr("Projects"), sort == "folders") { open = false; onSort("folders") }
+            }
+        }
+    }
+}
+
+/** The same filter button with only its Show part (Only mine or Everyone), for the To-dos page (ui/IssuesScreen.kt):
+ *  one menu for chats and to-dos, as on the computer (web/SideSort.tsx ShowWho). Tinted while it shows Everyone. */
+@Composable
+internal fun ShowWhoMenu(label: String, everyone: Boolean, onMine: () -> Unit, onEveryone: () -> Unit) {
+    val p = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Glyphs.Filter, label, tint = if (everyone) p.info else p.inkMuted) }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            FilterHead(tr("Show"))
+            FilterItem(tr("Only mine"), !everyone) { open = false; onMine() }
+            FilterItem(tr("Everyone"), everyone) { open = false; onEveryone() }
+        }
+    }
+}
+
+@Composable
+private fun FilterHead(text: String) {
+    Text(text, color = LocalPalette.current.inkFaint, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+}
+
+@Composable
+private fun FilterItem(label: String, on: Boolean, pick: () -> Unit) {
+    androidx.compose.material3.DropdownMenuItem(
+        text = { Text(label, fontWeight = if (on) FontWeight.SemiBold else null) },
+        trailingIcon = { if (on) Icon(Icons.Filled.Check, null, tint = LocalPalette.current.ink) },
+        onClick = pick,
+    )
 }

@@ -40,7 +40,11 @@ final class ApprovalCenter: ObservableObject {
         #if DEBUG
         // Simulator shots: `-demoApproval login|card|mac|sms|connector` shows that request with demo data.
         if let k = UserDefaults.standard.string(forKey: "demoApproval") {
-            if k == "login-used" || k == "login-error" {
+            if k == "chat" {
+                // Both requests were put off in the popup but still belong on the chat card.
+                items = Self.demo(k)
+                later = Set(items.map(\.id))
+            } else if k == "login-used" || k == "login-error" {
                 let ok = k == "login-used"
                 let reply = LoginApprovalResult(
                     grant: .init(state: "ended", endedBy: ok ? "used" : "error"),
@@ -181,6 +185,18 @@ final class ApprovalCenter: ObservableObject {
         update()
     }
 
+    /// Leave an unanswered request in place on failure. A server switch invalidates even a
+    /// matching id, including a switch away and back while the denial is in flight.
+    func denyFromCard(_ item: PendingApproval) async -> String? {
+        guard let pairing = server(of: item.id), items.contains(where: { $0.id == item.id }) else { return nil }
+        let asked = round
+        let error = await ApproveActions.deny(api: API(pairing: pairing), path: item.path)
+        guard Self.fits(asked: pairing, round: asked, current: Pairing.load(), now: round) else { return nil }
+        if let error { return error.text }
+        finished(item.id, nil)
+        return nil
+    }
+
     func putOff(_ id: String) {
         later.insert(id)
         update()
@@ -278,6 +294,14 @@ extension ApprovalCenter {
         let now = Date().timeIntervalSince1970 * 1000
         let logins: WebLoginsPage = decode(#"{"person":"demo","minutes":120,"vaults":[{"slug":"private","name":"Private","tier":"request","manager":"onepassword"}],"grants":[]}"#)
         switch kind {
+        case "chat":
+            guard case .mac(var computer) = demo("mac")[0],
+                  case .connector(var connector, let page) = demo("connector")[0] else { return [] }
+            computer.taskId = "demo-workflow-idle"
+            computer.reason = "Move the selected messages to the archive on your computer."
+            connector.taskId = computer.taskId
+            connector.reason = "Find newsletters for the weekly digest."
+            return [.mac(computer), .connector(connector, page)]
         case "card":
             let g: LoginGrantItem = decode(#"{"id":"d1","taskTitle":"Book the train to Munich","reason":"Pay the ICE ticket Berlin to Munich on 12 Dec, seat 42","sites":["bahn.de"],"items":[{"vault":"private","id":"x","title":"Visa •••• 4242","host":"bahn.de"}],"vaults":["private"],"vaultNames":{"private":"Private"},"minutes":10,"state":"pending","fills":[],"kind":"card","amount":"€89.90","submit":false}"#)
             return [.login(g, logins)]
@@ -381,7 +405,7 @@ struct ApprovalFace {
                 }
             } else if let m = g.mint, m.reveal == true {
                 // Fixed device wording so the server cannot disguise a reveal ("Fills at once") as a normal approval.
-                f = ApprovalFace(symbol: "exclamationmark.triangle.fill", kind: tr("Connector sign-in"),
+                f = ApprovalFace(symbol: "exclamationmark.triangle", kind: tr("Connector sign-in"),
                                  headline: tr("Hand {name} back to the server?", ["name": m.name]),
                                  rows: [(tr("Effect"), tr("Every chat can then use it without asking."))],
                                  reason: tr("Its sign-in goes back to the server, readable by it."), danger: true)
@@ -604,7 +628,7 @@ struct ApprovalPrompt: View {
                             if n < f.rows.count - 1 { Divider() }
                         }
                     }
-                    if let w = f.warning { Label(w, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(f.danger ? Palette.danger : .orange) }
+                    if let w = f.warning { Label(w, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(f.danger ? Palette.danger : Palette.warn) }
                     if let c = f.cannot { Text(c).font(.footnote).foregroundStyle(Palette.danger) }
                     if case .sms = a { smsField }
                 }

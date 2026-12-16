@@ -7,6 +7,7 @@
 // even closing the app loses nothing once the upload is done).
 import { api } from "./api.ts";
 import { getLang, translate } from "./i18n.ts";
+import { isLost } from "./unsent.ts";
 import type { Recording } from "./voice.ts";
 
 /** The pure parts (tested in voicetext.test.ts). */
@@ -90,7 +91,7 @@ async function serverText(id: string): Promise<string> {
 }
 
 /** Starts writing down a recording for a box. */
-export function dictate(box: string, recording: Recording, draft?: BoxDraft): void {
+function transcribe(recording: Recording, draft?: BoxDraft): Job {
   let resolveRec: (id: string | null) => void = () => {};
   const rec = new Promise<string | null>((ok) => (resolveRec = ok));
   const text = (async () => {
@@ -112,7 +113,12 @@ export function dictate(box: string, recording: Recording, draft?: BoxDraft): vo
     resolveRec(id);
     return (await serverText(id)).trim();
   })();
-  const job: Job = { recording, draft, rec, text, seconds: recording.seconds, preview: (recording.live ?? "").trim() };
+  return { recording, draft, rec, text, seconds: recording.seconds, preview: (recording.live ?? "").trim() };
+}
+
+export function dictate(box: string, recording: Recording, draft?: BoxDraft): void {
+  const job = transcribe(recording, draft);
+  const { text } = job;
   const queue = jobs.get(box) ?? [];
   queue.push(job);
   jobs.set(box, queue);
@@ -195,11 +201,18 @@ export function takeWorking(box: string): Dictated | null {
   const mine = jobs.get(box);
   if (!mine) return null;
   dropWorking(box);
+  // The pending message owns the audio until it is sent or deleted. A retry must not replay
+  // a rejected promise. Upload only the recordings that failed, keeping their original order.
+  let retry = new Set<number>();
   const all = async () => {
+    for (const i of retry) mine[i] = transcribe(mine[i].recording, mine[i].draft);
     const got = await Promise.allSettled(mine.map((j) => j.text));
+    retry = new Set(got.flatMap((g, i) => g.status === "rejected" && isLost(g.reason) ? [i] : []));
+    const failed = got.find((g): g is PromiseRejectedResult => g.status === "rejected" && isLost(g.reason));
+    if (failed) throw failed.reason;
     const texts = got.flatMap((g) => (g.status === "fulfilled" && g.value ? [g.value] : []));
-    const failed = got.find((g): g is PromiseRejectedResult => g.status === "rejected");
-    if (!texts.length && failed) throw failed.reason;
+    const error = got.find((g): g is PromiseRejectedResult => g.status === "rejected");
+    if (!texts.length && error) throw error.reason;
     return texts.join(" ");
   };
   return { rec: mine.length === 1 ? mine[0].rec : Promise.resolve(null), text: all, seconds: Math.round(mine.reduce((s, j) => s + j.seconds, 0) * 10) / 10 };

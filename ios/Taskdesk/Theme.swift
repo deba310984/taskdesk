@@ -1,5 +1,24 @@
 import SwiftUI
 
+/// Light, dark or the system's look (Settings › App › Appearance; this device).
+enum AppTheme: String, CaseIterable, Identifiable {
+    case system
+    case light
+    case dark
+
+    static let key = "taskdesk.appTheme"
+
+    var id: String { rawValue }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
 /// The look of the Mac app (web/styles.css): warm neutrals, black primary, green only for live, red only for errors.
 enum Palette {
     static let bg = Color(hex: 0xFAFAFA, dark: 0x0C0C0E)
@@ -155,8 +174,10 @@ enum Picks {
     #endif
 }
 
-/// The primary button (instead of `.borderedProminent`, whose label is always white: white on white in dark mode,
-/// where the tint `Palette.ink` is near white). design-lint's `prominent-raw` keeps `.borderedProminent` out.
+/// The primary button in content (instead of `.borderedProminent`, whose label is always white: white on white in dark
+/// mode, where the tint `Palette.ink` is near white). design-lint's `prominent-raw` keeps `.borderedProminent` out.
+/// Never use it inside `.toolbar`: iOS 26 wraps every toolbar item in Liquid Glass chrome, so a filled button style
+/// draws a button inside a pill (`toolbar-button` in design-lint).
 /// `large`: full-width actions next to a `.bordered` `.controlSize(.large)` button (the same capsule and height).
 struct InkButtonStyle: ButtonStyle {
     var small = false
@@ -437,11 +458,13 @@ struct Dot: View {
     var tone: DotTone = .muted
     var size: PartSize = .md
     var label: String? = nil
+    /// A user-picked colour (a group's, a label's, a person's): wins over the tone.
+    var color: Color? = nil
 
     static func side(_ size: PartSize) -> CGFloat { size == .sm ? 6 : 8 }
 
     var body: some View {
-        let c = PartColor.of(tone.token) ?? Palette.inkFaint
+        let c = color ?? PartColor.of(tone.token) ?? Palette.inkFaint
         Group {
             if tone.ring { Circle().strokeBorder(c, lineWidth: 1.5) } else { Circle().fill(c) }
         }
@@ -502,27 +525,21 @@ struct PartProgress: View {
     }
 }
 
-/// Chip: a round toggle or small action in a row of choices; `on` marks it picked.
+/// Chip: a round toggle or small action in a row of choices; `on` marks it picked. The phones' chips are taller than
+/// the web's (32, sm 28: a finger, not a pointer); the look is the same (Parts.swift `chipLook`, `ChipText`).
 struct Chip<Label: View>: View {
     var on = false
     var size: PartSize = .md
     let action: () -> Void
     @ViewBuilder var label: () -> Label
 
-    static func height(_ size: PartSize) -> CGFloat { size == .sm ? 22 : 26 }
+    static func height(_ size: PartSize) -> CGFloat { size == .sm ? 28 : 32 }
     static var onColors: (fill: String, text: String) { ("ink", "surface") }
     static var offColors: (fill: String, text: String, border: String) { ("surface", "ink-muted", "line") }
 
     var body: some View {
-        let off = Chip.offColors, onc = Chip.onColors
         Button(action: action) {
-            label()
-                .font(.caption.weight(.medium)).lineLimit(1)
-                .padding(.horizontal, size == .sm ? 8 : 10).frame(height: Chip.height(size))
-                .foregroundStyle(PartColor.of(on ? onc.text : off.text) ?? Palette.ink)
-                .background(PartColor.of(on ? onc.fill : off.fill) ?? Palette.surface, in: Capsule())
-                .overlay(Capsule().strokeBorder(PartColor.of(on ? onc.fill : off.border) ?? Palette.line, lineWidth: 1))
-                .contentShape(Capsule())
+            label().chipLook(on: on, size: size)
         }
         .buttonStyle(PressableStyle())
         .accessibilityAddTraits(on ? .isSelected : [])

@@ -1,14 +1,17 @@
 import Foundation
 
 /// Navigation sections the person can hide on this device (Settings › App › Sidebar, matching web/sidehide.ts).
-/// Inbox is computer-only, so the phone apps configure Later, Scheduled, To-dos and Bots.
+/// Inbox has its own switch under App › Advanced and Bots follow Settings › Chats › Show Bots, so the phone apps configure Later, Scheduled and To-dos.
 enum SideRow: String, CaseIterable, Identifiable {
     case later
     case scheduled
     case todos
-    case bots
 
     var id: String { rawValue }
+
+    /// The rows Settings › App › Sidebar lists: To-dos has its one switch on Settings › To-dos (web/sidehide.ts
+    /// SIDEBAR_GROUP_ROWS); its saved hide stays the same.
+    static let sidebarGroup: [SideRow] = allCases.filter { $0 != .todos }
 
     /// The English tr() key of the switch label (from SettingsTree.App).
     var label: String {
@@ -16,7 +19,6 @@ enum SideRow: String, CaseIterable, Identifiable {
         case .later: return SettingsTree.App.later
         case .scheduled: return SettingsTree.App.scheduled
         case .todos: return SettingsTree.App.todos
-        case .bots: return SettingsTree.App.bots
         }
     }
 }

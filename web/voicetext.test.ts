@@ -262,3 +262,20 @@ test("fitQuery: a long text with emoji is cut between emoji, not through one", a
     }
   }
 });
+
+test('retry a sent dictation after a lost upload without silently skipping part of the message', async (t) => {
+  v._reset();
+  let uploads = 0;
+  t.mock.method(api, 'voice', async () => {
+    if (++uploads === 1) throw new TypeError('offline');
+    return { id: String(uploads), seconds: 2 };
+  });
+  t.mock.method(api, 'voiceText', async (id: string) => ({ state: 'done', text: id === '2' ? 'second' : 'first' }));
+  v.dictate('chat', recording);
+  v.dictate('chat', recording);
+  const send = v.takeWorking('chat')!;
+  await assert.rejects(send.text(), /offline/);
+  assert.equal(await send.text(), 'first second');
+  assert.equal(await send.text(), 'first second');
+  assert.equal(uploads, 3);
+});

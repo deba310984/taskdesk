@@ -448,6 +448,7 @@ approval_shots() { # the approval popup (ApprovalPrompt.swift), one per kind, de
   shot 74-approval-connector 8 -demoApproval connector
   shot 74-approval-used 8 -demoApproval login-used
   shot 74-approval-error 8 -demoApproval login-error
+  shot 74-approval-chat 8 -demoApproval chat -demoOpen demo-workflow-idle
 }
 if [[ "${SHOTS_ONLY:-}" = approval || "${SHOTS_ONLY:-}" = approval-de ]]; then
   approval_shots

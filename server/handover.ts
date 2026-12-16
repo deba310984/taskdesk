@@ -35,8 +35,9 @@ function recipientsTurn(ctx: Ctx, to: string): boolean {
   if (a.kind !== 'agent' || a.person !== to) return false;
   const caller = getTask(a.taskId);
   if (!caller || caller.owner !== to || caller.channel) return false;
-  // The message that started the caller's current turn: its newest message that is not hidden.
-  const last = getEvents(caller.id).findLast((e) => e.kind === 'user' && !e.hidden);
+  // The message that started the caller's current turn: its newest message that is not hidden. Taskdesk's own resume
+  // note after a limit, sign-in or provider switch gives no new work: the message before it started that turn.
+  const last = getEvents(caller.id).findLast((e) => e.kind === 'user' && !e.hidden && !(e.by === 'system' && e.resume));
   return !!last && last.kind === 'user' && last.by === 'person' && (last.person ?? caller.owner) === to;
 }
 

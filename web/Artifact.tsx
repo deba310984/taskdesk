@@ -846,6 +846,15 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
       return preview.url;
     }
   };
+  const copyPreviewLink = async () => {
+    try {
+      // Share the portable link rather than the address of this client's mesh proxy.
+      await navigator.clipboard.writeText(given.url.startsWith("taskdesk://netshare/") ? given.url : current());
+      flashNote(tr("Link copied"));
+    } catch {
+      flashNote(tr("Could not copy the link."));
+    }
+  };
 
   // A widget page (the agent's `widget` tool): its title instead of the address bar and no back/forward (one page).
   const widgetPage = isWidgetPreview(preview.url);
@@ -937,6 +946,9 @@ export function ArtifactPane({ preview: given, onClose, hidden, onFail, taskId, 
             <I.server />
           </IconButton>
         )}
+        <IconButton tip={tr("Copy link")} label={tr("Copy link")} onClick={() => void copyPreviewLink()}>
+          <I.copy />
+        </IconButton>
         <IconButton disabled={!ready} onClick={() => reload()} tip={tr("Reload")} label={tr("Reload")}>
           <I.reload />
         </IconButton>

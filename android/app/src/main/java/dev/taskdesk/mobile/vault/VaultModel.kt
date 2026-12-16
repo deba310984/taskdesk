@@ -40,6 +40,10 @@ sealed class Pending(val id: String, val taskId: String?) {
         is Connector -> "/api/vault/grants/${g.id}"
         is Sms -> "/api/vault/sms/${r.id}"
     }
+    // SMS and computer requests stay open on failure. A login or connector must be reopened
+    // by the server, which tells us explicitly if it allows a retry.
+    fun canRetry(note: Note) = !note.ok && (this is Sms || this is Mac || note.retryable)
+
     val title: String get() = when (this) {
         is Mac -> tr("Your computer?")
         is Login -> when (g.kind) { "change" -> tr("Change in 1Password?"); "card" -> tr("Pay on {sites}?", "sites" to g.sites.joinToString(", ")); "secret" -> tr("Use {sites}?", "sites" to g.sites.joinToString(", ")); else -> tr("Login for {sites}?", "sites" to g.sites.joinToString(", ")) }
@@ -113,9 +117,12 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         set(v) { prefs.edit().apply { if (v == null) remove("pairedLoginsKey") else putString("pairedLoginsKey", v) }.apply() }
 
     suspend fun load(quiet: Boolean = false) {
-        val a = api ?: return
+        val server = pairing.value ?: return
+        val asked = round
+        val a = Api(server)
         try {
             val text = a.call("/api/vault?platform=android")
+            if (asked != round || pairing.value != server) return
             val p = json.decodeFromString(VaultPage.serializer(), text)
             p.logins?.let { l ->
                 ItemVaults.add(app, l.person, l.vaults.filter { it.tier == "item" }.map { it.slug } + l.listTokens.orEmpty().keys + l.grants.flatMap { it.itemTokens.orEmpty().keys })
@@ -123,6 +130,7 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
                 MintHolder.prune(l.grants.filter { it.state == "active" || it.state == "approving" }.map { it.id }.toSet())
                 l.grants.filter { it.remint == true }.forEach { g -> scope.launch(kotlinx.coroutines.Dispatchers.IO) { MintHolder.remint(g.id, a) } }
             }
+            source = server
             page.value = p
             if (onPage) mac.value = runCatching { json.decodeFromString(MacPage.serializer(), a.call("/api/mac")) }.getOrNull() ?: mac.value
             error.value = null
@@ -183,11 +191,25 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         later.value = later.value.filterNot { it.substringAfter(':') == grant }.toSet(); front.value = grant
     }
 
-    private fun finish(id: String, n: Note?) {
+    private var failed: Pending? = null
+    private var source: Pairing? = null
+    private var round = 0
+
+    fun dismissResult() {
+        failed = null
+        result.value = null
+    }
+
+    private fun finish(id: String, n: Note?, retry: Pending? = null) {
         if (n != null) {
             note.value = n
-            result.value = id to n
-            scope.launch { delay(if (n.ok) 1_400 else 3_500); if (result.value?.first == id) result.value = null }
+            failed = retry
+            val outcome = id to n
+            result.value = outcome
+            if (retry == null) scope.launch {
+                delay(if (n.ok) 1_400 else 3_500)
+                if (result.value === outcome) dismissResult()
+            }
         }
         if (front.value == id) front.value = null
         refresh()
@@ -196,8 +218,10 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
     // Decisions (the same for the popup and the pages)
 
     fun approve(item: Pending, code: String? = null, typed: Boolean = true, sender: String? = null) {
-        val a = api ?: return
-        if (busy.value != null) return
+        val server = pairing.value ?: return
+        if (source != server || busy.value != null) return
+        val a = Api(server)
+        val asked = round
         busy.value = item.id
         scope.launch {
             try {
@@ -207,20 +231,57 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
                     is Pending.Connector -> Approve.connector(a, app, item.g, item.page)
                     is Pending.Sms -> Approve.sms(a, item.r, SmsCode.clean(code.orEmpty()), typed, sender)
                 }
-                finish(item.id, n)
+                if (asked != round || pairing.value != server) return@launch
+                finish(item.id, n, if (n != null && item.canRetry(n)) item else null)
             } finally { busy.value = null }
         }
     }
 
     fun deny(item: Pending) {
-        val a = api ?: return
-        scope.launch { finish(item.id, Approve.deny(a, item.path)) }
+        val server = pairing.value ?: return
+        if (server != source || busy.value != null || pending().none { it.id == item.id }) return
+        val asked = round
+        busy.value = item.id
+        scope.launch {
+            try {
+                val error = Approve.deny(Api(server), item.path)
+                if (asked == round && pairing.value == server) {
+                    if (error == null) later.value = later.value + item.id
+                    finish(item.id, error)
+                }
+            } finally { busy.value = null }
+        }
     }
 
-    fun retry(path: String) {
-        val a = api ?: return
+    fun canRetry(id: String) = failed?.id == id && source == pairing.value
+
+    /** Login and connector failures ended the request. SMS and computer requests stay open.
+     * Always show the request for a fresh approval, never replay the previous decision. */
+    fun retryApproval() {
+        val item = failed ?: return
+        val server = pairing.value ?: return
+        if (!canRetry(item.id) || busy.value != null) return
+        val asked = round
+        busy.value = item.id
         scope.launch {
-            Approve.retry(a, path).onSuccess { refresh() }.onFailure { note.value = Note(false, it.message ?: tr("Failed.")) }
+            try {
+                val id = when (item) {
+                    is Pending.Mac, is Pending.Sms -> item.id
+                    else -> {
+                        val response = Approve.retry(Api(server), item.path)
+                        if (asked != round || pairing.value != server) return@launch
+                        val newId = response.getOrElse {
+                            dismissResult()
+                            finish(item.id, Note(false, it.message ?: tr("Failed.")))
+                            return@launch
+                        }
+                        if (item is Pending.Connector) "c:$newId" else "l:$newId"
+                    }
+                }
+                dismissResult()
+                show(id)
+                refresh()
+            } finally { busy.value = null }
         }
     }
 
@@ -803,7 +864,9 @@ class VaultModel(private val app: Application, private val scope: CoroutineScope
         pairCode.value = null
         confirmLogins.value = null
         later.value = emptySet()
-        result.value = null
+        round++
+        source = null
+        dismissResult()
         front.value = null
         window.value = prefs.getInt("macWindow", 120).takeIf { w -> Signed.windows.any { it.first == w } } ?: 120
     }

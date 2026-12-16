@@ -23,7 +23,7 @@ import java.text.DateFormat
 import java.util.Date
 
 /** What to tell the person after a decision. */
-data class Note(val ok: Boolean, val text: String)
+data class Note(val ok: Boolean, val text: String, val retryable: Boolean = false)
 
 /**
  * What each kind of approval does on Approve and Deny, in one place (ios ApproveActions.swift): the approval popup
@@ -393,23 +393,18 @@ object Approve {
 
     // Failed (the approval passed, the rest did not)
 
-    /** Requests whose failure Taskdesk says can be tried again, by path. */
-    val retryable = mutableSetOf<String>()
-
     /** The approval passed but this phone could not do it: Taskdesk ends the request with why (never a denial) and
      *  returns the text to show (server/vaulterrors.ts). Offline, the phone's own error. */
     suspend fun failed(api: Api, path: String, error: String): Note {
-        retryable.remove(path)
         val o = runCatching { obj(api.call("$path/fail", "POST", mapOf("error" to error))) }.getOrNull() ?: return Note(false, error)
-        if ((o["retry"] as? JsonPrimitive)?.booleanOrNull != false) retryable.add(path)
-        return Note(false, (o["grant"] as? JsonObject)?.get("error")?.jsonPrimitive?.contentOrNull ?: error)
+        return Note(false, (o["grant"] as? JsonObject)?.get("error")?.jsonPrimitive?.contentOrNull ?: error,
+            retryable = (o["retry"] as? JsonPrimitive)?.booleanOrNull == true)
     }
 
     /** "Try again" after a failure: Taskdesk opens the same request once more. The new id, or the error. */
     suspend fun retry(api: Api, path: String): Result<String> = runCatching {
         val id = (obj(api.call("$path/retry", "POST", emptyMap()))["grant"] as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull
             ?: throw IllegalStateException(tr("Taskdesk did not open the request again."))
-        retryable.remove(path)
         id
     }
 

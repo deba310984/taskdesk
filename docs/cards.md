@@ -334,7 +334,7 @@ alert (iPhone) or a toast (web).
   as in Mail and Notes. On Chats, the list of
   grouped rows with one row of three tiles below it, **Later · Scheduled · Archived**, each opening its list with a
   way back (swipe: Archive, Remind 1h). Active is Needs you with Working below it (a section head over each when both have
-  chats), so nobody switches between two tabs; its count is what needs the person. Settings › "Working chats in their own tab"
+  chats), so nobody switches between two tabs; its count is what needs the person. Settings › "Show working chats separately"
   (each person's own, `workingChip` in settings.ts, off by default) shows **Needs you · Working** as two segments
   instead of Active. An open chat: back chevron, Later (clock) and Archive as small buttons in the top bar, and at the
   bottom only the big reply box (paperclip inside) and the mic.

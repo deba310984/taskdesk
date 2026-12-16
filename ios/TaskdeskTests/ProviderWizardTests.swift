@@ -83,4 +83,25 @@ final class ProviderWizardTests: XCTestCase {
         XCTAssertFalse(memberItems.contains(.edit))
         XCTAssertFalse(memberItems.contains(.remove))
     }
+
+    func testProviderModelsEditorRules() {
+        let catalog = [
+            ModelItem(provider: "openrouter", id: "", label: "Default model"),
+            ModelItem(provider: "openrouter", id: "moonshotai/kimi-k3.1-pro", label: "Kimi K3.1 Pro"),
+            ModelItem(provider: "openrouter", id: "z-ai/glm-5.4", label: "GLM 5.4"),
+            ModelItem(provider: "openrouter", id: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro"),
+        ]
+        XCTAssertEqual(ProviderModels.label(for: "moonshotai/kimi-k3.1-pro", in: catalog), "Kimi K3.1 Pro")
+        XCTAssertEqual(ProviderModels.label(for: "custom/model", in: catalog), "custom/model")
+
+        let toggled = ProviderModels.toggle(["moonshotai/kimi-k3.1-pro"], id: "z-ai/glm-5.4")
+        XCTAssertEqual(toggled, ["moonshotai/kimi-k3.1-pro", "z-ai/glm-5.4"])
+        XCTAssertEqual(ProviderModels.move(toggled, index: 1, delta: -1), ["z-ai/glm-5.4", "moonshotai/kimi-k3.1-pro"])
+        XCTAssertEqual(ProviderModels.toggle(toggled, id: "moonshotai/kimi-k3.1-pro"), ["z-ai/glm-5.4"])
+
+        let filtered = ProviderModels.filter(catalog: catalog, selected: ["z-ai/glm-5.4"], query: "kimi")
+        XCTAssertEqual(filtered.map(\.id), ["moonshotai/kimi-k3.1-pro"])
+        XCTAssertEqual(ProviderModels.customCandidate("my-org/custom-1", catalog: catalog, selected: []), "my-org/custom-1")
+        XCTAssertNil(ProviderModels.customCandidate("z-ai/glm-5.4", catalog: catalog, selected: []))
+    }
 }

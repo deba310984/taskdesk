@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.taskdesk.mobile.BugReports
+import dev.taskdesk.mobile.InUseState
 import dev.taskdesk.mobile.LinkOpening
 import dev.taskdesk.mobile.LiveText
 import dev.taskdesk.mobile.Pairing
@@ -61,6 +62,8 @@ class SettingsActions(
     val autoNext: (Boolean) -> Unit,
     val workingChip: (Boolean) -> Unit,
     val voice: (Boolean) -> Unit,
+    /** Settings › Chats › Steps in the chat: the person's choice (TurnFold.kt); the page reads the mode from Me.chatSteps. */
+    val setChatSteps: (String) -> Unit = {},
     val refreshUsage: () -> Unit,
     val unpair: () -> Unit,
     val reportBug: () -> Unit = {},
@@ -156,6 +159,8 @@ fun SettingsScreen(
     computerOnline: Boolean? = null,
     /** False until the first usage load answered: AI models shows a skeleton until then. */
     usageLoaded: Boolean = true,
+    /** The one account new tasks take (Store.inUse). */
+    inUse: InUseState = InUseState.UNKNOWN,
 ) {
     val demo = pairing?.isDemo ?: server.contains(dev.taskdesk.mobile.Demo.HOST)
     var serverState by remember { mutableStateOf<ServerState?>(null) }
@@ -174,15 +179,18 @@ fun SettingsScreen(
     androidx.compose.runtime.LaunchedEffect(page) { if (page == "places") { SettingsNav.page = null; actions.devices?.invoke() } }
     if (page != null && page != "places") {
         val close = { SettingsNav.page = null }
-        BackHandler { close() }
+        BackHandler { if (page == "todo-import") SettingsNav.page = "todos" else close() }
         when (page) {
             "profile" -> ProfilePage(me, offline, actions, close)
             "behavior" -> BehaviorPage(me, autoNext, offline, actions, close)
+            "todos" -> actions.call?.let { TodosSettingsPage(it, me?.multiplayer == true, offline, actions, onImport = { SettingsNav.page = "todo-import" }, onBack = close) } ?: close()
+            // Import to-dos: a page inside To-dos (the spec's `parent`); back goes to To-dos.
+            "todo-import" -> actions.call?.let { TodoImportPage(it, offline) { SettingsNav.page = "todos" } } ?: close()
             "notifications" -> NotificationsPage(demo, close)
             "voice" -> VoicePage(me, serverState?.isServer ?: (me?.multiplayer == true), offline, actions, close)
             "app" -> AppPage(offline, demo, actions, close)
             "keybindings" -> KeybindingsPage(close)
-            "accounts" -> AiModelsPage(me, accounts, providers, offline, usageRefreshing, actions, close, loaded = usageLoaded)
+            "accounts" -> AiModelsPage(me, accounts, providers, offline, usageRefreshing, actions, close, loaded = usageLoaded, inUse = inUse)
             "care" -> CarePage(
                 actions.loadCare, actions.setCare, offline, bugReports, actions.reportBug,
                 showBugs = { SettingsNav.page = "care/bugs" },
@@ -203,7 +211,8 @@ fun SettingsScreen(
             "secrets" -> actions.call?.let { SecretsPage(it, offline, close) } ?: close()
             "webhooks" -> actions.call?.let { WebhooksPage(it, offline, close) } ?: close()
             "connector-github" -> actions.call?.let { GithubPage(it, offline, actions.openUrl, close) } ?: close()
-            "browser" -> actions.call?.let { AgentBrowserPage(it, admin, offline, actions.openBrowser?.let { o -> { close(); o() } }, server = isServer, computer = actions.computer != null, onBack = close) } ?: close()
+            "browser" -> actions.call?.let { AgentBrowserPage(it, admin, offline, actions.openBrowser?.let { o -> { close(); o() } }, openUrl = actions.openUrl, server = isServer, computer = actions.computer != null, onBack = close) } ?: close()
+            "home-ip" -> actions.call?.let { HomeIpPage(it, admin, offline, actions.openUrl, onBack = close) } ?: close()
             "people" -> actions.call?.let { PeoplePage(it, offline, close) } ?: close()
             else -> close()
         }
@@ -236,7 +245,7 @@ fun SettingsScreen(
         // Maintenance: the updates' short state first (the server's), then nothing.
         "care" -> serverState.let { st -> if (demo || st == null) null else if (st.track?.mismatch == true) tr("Not on the server's channel") else ServerInfo.summary(offline, st.update, st.behind) } to { SettingsNav.page = "care" }
         // The sections that read and save through the phone listener (SettingsSections.kt): not in the demo (no `call`).
-        "memory", "secrets", "webhooks", "connector-github" -> actions.call?.let { null to { SettingsNav.page = id } }
+        "memory", "secrets", "webhooks", "connector-github", "todos" -> actions.call?.let { null to { SettingsNav.page = id } }
         // Messenger apps: also while the personal assistant is off, its switch sits on top of the page (the web's `chatApps`).
         "chats" -> chatApps?.takeIf { actions.call != null }?.let { c ->
             (if (!c.assistant) tr("Off") else c.apps.count { it.state == tr("Linked") }.takeIf { it > 0 }?.let { tr("{n} linked", "n" to it) }) to { SettingsNav.page = "chats" }

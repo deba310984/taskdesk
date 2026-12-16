@@ -21,12 +21,12 @@ import fs from 'node:fs';
 import http2 from 'node:http2';
 import path from 'node:path';
 import { createHash, createPrivateKey, sign, type KeyObject } from 'node:crypto';
-import { DATA_DIR, getEvents, getTask, listTasks, isTakeover, onChange, type Task } from './store.ts';
+import { DATA_DIR, eventsVersion, getEvents, getTask, listTasks, isTakeover, onChange, type Task } from './store.ts';
 import { setAside } from './setaside.ts';
 import { clip } from './channels.ts';
 import { chatLive } from './channels.ts';
 import { FCM_TOKEN_RE, fcmConfig, fcmData, fcmSend, type FcmConfig } from './fcm.ts';
-import { notifyBrowsers, type WebSub } from './webpush.ts';
+import { notifyBrowsers, type WebNote, type WebSub } from './webpush.ts';
 import { keyOf, relayBody, relayBundle, relayFcmProject, relayRegister, relaySend, relayUnregister, relayUrl, tokenHash } from './pushrelay.ts';
 import { onMintEvent } from './sitelogins.ts';
 
@@ -549,6 +549,21 @@ export function taskAps(alert: Record<string, string>, badge: number, thread: st
   return { alert, sound: 'default', badge, 'content-available': 1, 'mutable-content': 1, 'thread-id': thread, category, ...(prio ? { 'interruption-level': 'time-sensitive' } : {}) };
 }
 
+// Notification actions are optional in browsers. Keep the payload within a single encrypted record.
+// The reply button opens the focused composer where inline text input is unavailable.
+export function webActions(card: Card, person: string | null): Pick<WebNote, 'actions' | 'askId' | 'answer'> {
+  const title = (text: string) => {
+    const out = inLang(person, text);
+    return out === text ? text.replace(/##[^#]+$/, '') : out;
+  };
+  const actions: NonNullable<WebNote['actions']> = [];
+  const recommended = card?.kind === 'ask' && card.answer && Buffer.byteLength(JSON.stringify(card.answer)) <= 900 ? card : null;
+  if (recommended) actions.push({ action: 'answer', title: title('Send the recommended answer') });
+  if (card?.kind === 'done') actions.push({ action: 'archive', title: title('Archive##verb') });
+  actions.push({ action: 'remind', title: title('Remind in 1 hour') }, { action: 'reply', title: title('Reply') });
+  return { actions, ...(recommended ? { answer: recommended.answer, askId: recommended.askId } : {}) };
+}
+
 export async function notifyTask(task: Task, before?: View): Promise<number> {
   const events = getEvents(task.id);
   const kind = kindOf(task, events, before);
@@ -562,9 +577,13 @@ export async function notifyTask(task: Task, before?: View): Promise<number> {
     const title = inLang(person ?? task.owner ?? null, said.title);
     return { title: prio ? `⚡ ${title}` : title, body: inLang(person ?? task.owner ?? null, said.body) };
   };
-  const web = notifyBrowsers(browsersFor(task, kind), (s) => ({ ...say(s.person), tag: task.id, taskId: task.id, urgent: prio || kind === 'approval' }));
-  if (!devices.length) return web;
   const card = cardOf(task, events);
+  const taskVersion = task.updatedAt + '/' + eventsVersion(task.id);
+  const web = notifyBrowsers(browsersFor(task, kind), (s) => ({
+    ...say(s.person), tag: task.id, taskId: task.id, urgent: prio || kind === 'approval',
+    ...webActions(card, s.person ?? task.owner ?? null), taskVersion,
+  }));
+  if (!devices.length) return web;
   let sent = await web;
   for (const d of devices) {
     const alert: Record<string, string> = say(d.person);

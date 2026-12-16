@@ -36,7 +36,7 @@ import { CRED_SERVICE, findSecret, secretsVault, setSecretLevel } from './secret
 import { type StoredVault, createVault, deleteItem, hasDevice, newItemId, putItem, putSealedSignin, storedVaults } from './pwstore.ts';
 import { type Sealed, isSealed } from './sealed.ts';
 import { type Cred, type Grant, approve, deny, end, fail, grantsOf, onGrantChange, renewMinted, setKitAsk, setLinker } from './vault.ts';
-import { type LoginGrant, askRemint, boxFor, computersOf, endLogin, forgetMint, getLoginGrant, loginGrantsOf, onLoginGrantChange, phoneKeyOf, requestSecret, setMintBoxes, takeMinted, takeSecretValues, vaultsOf } from './sitelogins.ts';
+import { type LoginGrant, askRemint, boxFor, computersOf, endLogin, forgetMint, getLoginGrant, loginGrantsOf, onLoginGrantChange, phoneKeyOf, requestSecret, retargetMint, setMintBoxes, takeMinted, takeSecretValues, vaultsOf } from './sitelogins.ts';
 import { setAside } from './setaside.ts';
 
 /** Why "Asks you" is not offered to a person without a device (the level form, the level route). */
@@ -344,8 +344,9 @@ function writeResealed(lg: LoginGrant, name: string, box: Sealed) {
   if (m.moveTo) {
     putSealedSignin(lg.person, m.moveTo.vault, { id: m.moveTo.id, title: `${name} sign-in`, name, service: CRED_SERVICE, box });
     deleteItem(lg.person, m.vault, m.id, false);
-    // Later refreshes of this approval write to where it is now.
+    // Later refreshes of this approval write to where it is now, and so does every other request still open for it.
     lg.mint = { vault: m.moveTo.vault, id: m.moveTo.id, title: m.title };
+    retargetMint(lg.person, { vault: m.vault, id: m.id }, m.moveTo, lg.id);
   } else putSealedSignin(lg.person, m.vault, { id: m.id, title: `${name} sign-in`, name, service: CRED_SERVICE, box });
 }
 

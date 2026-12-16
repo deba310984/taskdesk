@@ -2,9 +2,21 @@ package dev.taskdesk.mobile.ui
 
 import dev.taskdesk.mobile.tr
 import dev.taskdesk.mobile.AccountMenu
+import dev.taskdesk.mobile.InUseState
 import dev.taskdesk.mobile.ProviderMenu
+import dev.taskdesk.mobile.SearchMatch
+import dev.taskdesk.mobile.ProviderModels
 import dev.taskdesk.mobile.ModelRows
 import dev.taskdesk.mobile.api.PersonRef
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedButton
@@ -34,6 +46,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -176,25 +189,22 @@ internal fun NotificationsPage(demo: Boolean, onBack: () -> Unit) {
 internal fun BehaviorPage(me: Me?, autoNext: Boolean, offline: Boolean, actions: SettingsActions, onBack: () -> Unit) {
     val b = SettingsTree.Behavior
     val personal = rememberPersonalSettings(actions)
-    val scope = rememberCoroutineScope()
     SettingsPage(tr(SettingsTree.section("behavior").key), onBack) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             item { NoteRow(personal.note) }
             item { Head(tr(b.TASK_LIST)) }
-            if (me != null) item { SwitchRow(tr(b.WORKING_SEPARATELY), tr("On: the chips Needs you and Working. Off: one chip, Active. On all your devices."), me.workingChip, !offline, actions.workingChip) }
+            if (me != null) item { SwitchRow(tr(b.WORKING_SEPARATELY), tr("On: the segments Needs you and Working. Off: one list, Active, with Working below Needs you. On all your devices."), me.workingChip, !offline, actions.workingChip) }
             item { PersonalSwitch(personal, "bots", true, tr(b.SHOW_BOTS), tr("Bots: chats with a schedule that wake up on their own; off hides them for you, your Bots keep waking up"), offline) }
             // A shared server only (the web's): hides the Mine / Everyone switch.
             if (me?.multiplayer == true) item { PersonalSwitch(personal, "onlyMine", false, tr(b.ONLY_MINE), tr("Hides the Mine / Everyone switch; your own setting"), offline) }
 
-            // To-dos › To-do style (the web's Settings › Chats); an older server does not send it.
-            personal.text("todoStyle")?.let { style ->
-                item { Head(tr(b.TODOS)) }
-                item { Text(tr(b.TODO_STYLE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
-                item { RadioRow(tr("Simple"), style != "advanced") { if (!offline && personal.ready) scope.launch { personal.put("todoStyle", "simple") } } }
-                item { RadioRow(tr("Advanced"), style == "advanced") { if (!offline && personal.ready) scope.launch { personal.put("todoStyle", "advanced") } } }
-                item { SetFoot(tr("Simple: a plain checklist by due date. Advanced: like Linear, with a board, status, priority and tags. Your own setting, on all your devices")) }
+            // In the chat › Steps in the chat (TurnFold.kt, web/turnfold.ts); an older server does not send it.
+            me?.chatSteps?.let { mode ->
+                item { Head(tr(b.IN_CHAT)) }
+                item { Text(tr(b.CHAT_STEPS), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
+                dev.taskdesk.mobile.TurnFold.Mode.entries.forEach { m -> item { RadioRow(tr(m.label), mode == m.id) { if (!offline) actions.setChatSteps(m.id) } } }
+                item { SetFoot(tr("How much of the agent's work the chat shows: a finished turn as one line, every step, or only messages and cards") + ". " + tr("On all your devices.")) }
             }
-
             item { Head(tr(b.NEEDS_YOU)) }
             item { PersonalSwitch(personal, "smartOrder", false, tr(b.SORT_URGENCY), tr("Quietly puts the most important chats in Needs you at the top"), offline, undo = b.SORT_URGENCY) }
             item { SwitchRow(tr(b.NEXT_TASK), tr("Off: the chat stays open and its note has a Next button. This device only."), autoNext, true, actions.autoNext) }
@@ -267,6 +277,7 @@ internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, 
     val linksWhere by LinkOpening.where.collectAsState()
     val serverBrowser by LinkOpening.serverBrowser.collectAsState()
     val haptics by dev.taskdesk.mobile.Haptics.on.collectAsState()
+    val themeMode by dev.taskdesk.mobile.AppTheme.mode.collectAsState()
     val full by dev.taskdesk.mobile.Wide.fullWidth(ctx).collectAsState()
     val hiddenSections by dev.taskdesk.mobile.SideHide.hidden.collectAsState()
     val a = SettingsTree.App
@@ -277,6 +288,10 @@ internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, 
             item { Text(tr(a.LANGUAGE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
             item { RadioRow("English", I18n.lang == Lang.EN) { setLanguage(ctx, "en") } } // i18n-ignore: language names stay as written
             item { RadioRow("Deutsch", I18n.lang == Lang.DE) { setLanguage(ctx, "de") } } // i18n-ignore: language names stay as written
+            item { Text(tr(a.APPEARANCE), color = LocalPalette.current.ink, modifier = Modifier.padding(start = 16.dp, top = 12.dp)) }
+            item { RadioRow(tr("System"), themeMode == dev.taskdesk.mobile.AppTheme.SYSTEM) { dev.taskdesk.mobile.AppTheme.set(ctx, dev.taskdesk.mobile.AppTheme.SYSTEM) } }
+            item { RadioRow(tr("Light"), themeMode == dev.taskdesk.mobile.AppTheme.LIGHT) { dev.taskdesk.mobile.AppTheme.set(ctx, dev.taskdesk.mobile.AppTheme.LIGHT) } }
+            item { RadioRow(tr("Dark"), themeMode == dev.taskdesk.mobile.AppTheme.DARK) { dev.taskdesk.mobile.AppTheme.set(ctx, dev.taskdesk.mobile.AppTheme.DARK) } }
             // Developer tools: the module's switch (web/features.ts "developer"); not in the demo.
             actions.call?.let { c -> item { Column { FeatureSwitch(c, "developer", offline) } } }
             // Agents may use the clipboard (clipboard_set): the person's own, on all their devices; this phone copies while open.
@@ -284,7 +299,7 @@ internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, 
             item { SetFoot(tr("On all your devices.")) }
 
             item { Head(tr(a.SIDEBAR)) }
-            dev.taskdesk.mobile.SideRow.entries.forEach { row ->
+            dev.taskdesk.mobile.SideRow.sidebarGroup.forEach { row ->
                 item(key = "side-${row.id}") {
                     SwitchRow(tr(row.label), null, dev.taskdesk.mobile.SideHide.isShown(hiddenSections, row), true) { on ->
                         dev.taskdesk.mobile.SideHide.setHidden(ctx, row, !on)
@@ -312,6 +327,10 @@ internal fun AppPage(offline: Boolean, demo: Boolean, actions: SettingsActions, 
             // The server's welcome tour again (its name, use, model and GitHub steps, then the setup); not in the demo.
             if (!demo) actions.tour?.let { t -> item { SettingsRow(tr(a.WELCOME_TOUR), value = tr("Start##verb"), chevron = false, onClick = t) } }
             item { SettingsRow(tr(a.PRIVACY), chevron = false, onClick = { openPrivacy(ctx) }) }
+            actions.call?.let { c ->
+                item { Head(tr(a.ADVANCED)) }
+                item { InboxSettings(c, offline) }
+            }
             item { Spacer8() }
         }
     }
@@ -330,12 +349,21 @@ private fun RadioRow(title: String, selected: Boolean, onClick: () -> Unit) {
  *  `accountRow`, AccountMenu), and each vendor's title folds its section on this device. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit, loaded: Boolean = true) {
+internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List<ProviderUsage>, offline: Boolean, refreshing: Boolean, actions: SettingsActions, onBack: () -> Unit, loaded: Boolean = true, inUse: InUseState = InUseState.UNKNOWN) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { actions.loadUsage() }
+    var catalogModels by remember { mutableStateOf<List<dev.taskdesk.mobile.api.Model>>(emptyList()) }
+    var modelsLoading by remember { mutableStateOf(actions.models != null) }
+    LaunchedEffect(Unit) {
+        val fetch = actions.models
+        if (fetch != null) {
+            runCatching { fetch() }.onSuccess { catalogModels = it }
+            modelsLoading = false
+        }
+    }
     val viewer = AccountMenu.Viewer(me?.multiplayer == true, me?.person, me?.admin == true)
     // Remove is instant: the card goes at once; a failure brings it back with the error.
     var removed by remember { mutableStateOf(setOf<String>()) }
@@ -392,9 +420,17 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
             tr("{name} removed.", "name" to a.title)
         }
     }
-    fun accountMenu(a: AccountUsage, pos: Int): List<MenuEntry> = AccountMenu.items(a, viewer, shown, all).mapNotNull { item ->
+    fun useClaudeForNew(a: AccountUsage) {
+        act { c ->
+            if (!viewer.multiplayer && a.active != true) c("/api/accounts/switch", "POST", mapOf("email" to a.email))
+            c("/api/providers/in-use", "POST", mapOf("agent" to "claude", "account" to AccountMenu.idOf(a)))
+            tr("New chats use {name}.", "name" to a.title)
+        }
+    }
+    fun accountMenu(a: AccountUsage, pos: Int): List<MenuEntry> = AccountMenu.items(a, viewer, shown, all, inUse = inUse.claude(a.active == true)).mapNotNull { item ->
         val id = AccountMenu.idOf(a)
         when (item) {
+            AccountMenu.Item.USE_FOR_NEW -> MenuEntry(tr("Use for new chats"), pickAccount = true) { useClaudeForNew(a) }
             AccountMenu.Item.MOVE_UP -> MenuEntry(tr("Move up"), enabled = !AccountMenu.moveDisabled(item, pos, shown.size)) { reorder(a, -1) }
             AccountMenu.Item.MOVE_DOWN -> MenuEntry(tr("Move down"), enabled = !AccountMenu.moveDisabled(item, pos, shown.size)) { reorder(a, 1) }
             AccountMenu.Item.CHECK_AGAIN -> MenuEntry(tr("Check again")) { act { c -> c("/api/accounts/${encPath(id)}/check", "POST", emptyMap()); null } }
@@ -452,6 +488,12 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
         subs = order
         act { c -> c("/api/settings/personal", "POST", mapOf("fallback" to mapOf("order" to order))); null }
     }
+    fun useForNew(agent: ProviderUsage, account: String, name: String) {
+        act { c ->
+            c("/api/providers/in-use", "POST", mapOf("agent" to agent.id, "account" to account))
+            tr("New chats use {name}.", "name" to name)
+        }
+    }
     // Use first: the account (or a shared server's grant of it) goes first in its agent's order.
     fun useFirst(agent: ProviderUsage, first: String) {
         val order = ProviderMenu.useFirstOrder(agent, first, viewer.me)
@@ -484,8 +526,8 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
         val vendorSubs = if (agent == null) vendorSubsOf(pr) else emptyList()
         val adds = actions.addAccount != null && api != null
         val list = when {
-            agent != null -> ProviderMenu.accountItems(pr, pos, agent, viewer, adds) { id -> AccountMenu.nameOf(id, people) }
-            else -> ProviderMenu.items(pr, vendorSubs, viewer, adds = adds) { id -> AccountMenu.nameOf(id, people) }
+            agent != null -> ProviderMenu.accountItems(pr, pos, agent, viewer, adds, inUse = inUse.row(pr.id)) { id -> AccountMenu.nameOf(id, people) }
+            else -> ProviderMenu.items(pr, vendorSubs, viewer, adds = adds, inUse = inUse.row(pr.id)) { id -> AccountMenu.nameOf(id, people) }
         }
         return list.mapNotNull { item ->
             when (item) {
@@ -507,7 +549,9 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                         act { c -> c("/api/providers/${encPath(pr.id)}/account-order", "POST", mapOf("order" to order)); null }
                     }
                 }
-                ProviderMenu.Item.UseFirst -> agent?.let { a -> MenuEntry(ProviderMenu.label(item)) { useFirst(a, pr.id) } }
+                ProviderMenu.Item.UseFirst -> MenuEntry(ProviderMenu.label(item), pickAccount = true) {
+                    if (inUse.known) useForNew(agent ?: pr, pr.id, pr.email?.takeIf { it.isNotEmpty() } ?: pr.name) else agent?.let { a -> useFirst(a, pr.id) }
+                }
                 ProviderMenu.Item.AddAccount -> MenuEntry(ProviderMenu.label(item)) { addAccount(agent ?: pr) }
                 is ProviderMenu.Item.SignIn -> api?.let { MenuEntry(ProviderMenu.label(item)) { toggleForm(pr.id, "signin") } }
                 // The agent's own settings: its form opens under its first account row.
@@ -526,7 +570,12 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
         val edited = agent ?: pr
         if (open == edited.id to "edit" && (agent == null || pos == 0)) {
             api?.let { client ->
-                ProviderEditForm(edited, onCancel = { open = null }) { body ->
+                ProviderEditForm(
+                    pr = edited,
+                    catalog = catalogModels.filter { it.provider == edited.id },
+                    modelsLoading = modelsLoading,
+                    onCancel = { open = null },
+                ) { body ->
                     open = null
                     scope.launch {
                         runCatching { client.updateProvider(edited.id, body) }.onSuccess { error = null }.onFailure { error = it.message ?: tr("Failed.") }
@@ -601,7 +650,7 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                 note?.let { n -> item(key = "note") { Text(n, style = MaterialTheme.typography.bodySmall, color = p.inkMuted, modifier = Modifier.padding(horizontal = 4.dp)) } }
                 error?.let { e -> item(key = "error") { Text(e, style = MaterialTheme.typography.bodySmall, color = p.danger, modifier = Modifier.padding(horizontal = 4.dp)) } }
                 if (accounts.isEmpty() && providers.isEmpty() && !loaded) {
-                    item { SkeletonRows(4) }
+                    item { SkeletonRows(4, leading = SkeletonLeading.ICON, trailing = SkeletonTrailing.VALUE) }
                 } else {
                     if (sections.isEmpty()) item {
                         Text(tr(SettingsRules.NO_PROVIDER), color = p.inkFaint, modifier = Modifier.padding(top = 24.dp))
@@ -617,7 +666,7 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                             is SettingsRules.UsageSection.Claude -> {
                                 itemsIndexed(section.accounts, key = { _, it -> "a-" + AccountMenu.idOf(it) }) { pos, a ->
                                     val menu = if (offline) emptyList() else accountMenu(a, pos)
-                                    AccountCard(a, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, below = { accountForm(a) })
+                                    AccountCard(a, onPick = menu.find { it.pickAccount }?.run, inUse = inUse.claude(a.active == true), menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, below = { accountForm(a) })
                                 }
                                 actions.switchAccount?.takeIf { section.accounts.size > 1 }?.let { a ->
                                     item(key = "switch") {
@@ -641,16 +690,21 @@ internal fun AiModelsPage(me: Me?, accounts: List<AccountUsage>, providers: List
                                 section.vendor.providers.forEach { pr ->
                                     if (!pr.showsAccounts) item(key = "p-" + pr.id) {
                                         val menu = if (!offline && call != null) providerMenu(pr) else emptyList()
-                                        ProviderCard(pr, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, below = { providerForm(pr) })
+                                        ProviderCard(pr, onPick = menu.find { it.pickAccount }?.run, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } }, below = { providerForm(pr) }, inUse = inUse.row(pr.id) == true)
                                     } else {
                                         // Codex, Antigravity: no card of the agent, one row per account in my order, drawn
-                                        // like a Claude account's. A tap on one that is not first puts it first.
-                                        val inUse = SettingsRules.inUseId(pr)
+                                        // like a Claude account's. A tap on one that is not in use makes it the one new tasks take.
+                                        val old = SettingsRules.inUseId(pr)
                                         itemsIndexed(pr.accountRows, key = { _, a -> "pa-" + pr.id + "-" + a.id }) { pos, a ->
                                             val menu = if (!offline && call != null) providerMenu(a, agent = pr, pos = pos) else emptyList()
+                                            val rowIn = inUse.row(a.id) ?: (a.id == old)
+                                            val pick: (() -> Unit)? = when {
+                                                offline || call == null -> null
+                                                inUse.known -> menu.find { it.pickAccount }?.run
+                                                else -> if (pos > 0) ({ useFirst(pr, a.id) }) else null
+                                            }
                                             ProviderCard(a, menu = menu.takeIf { it.isNotEmpty() }?.let { m -> { CardMenu(m) } },
-                                                account = AccountRow(ModelRows.logoKey(ModelRows.Provider(pr.id, pr.name, pr.kind, pr.ready, pr.agent)), a.id == inUse,
-                                                    onPick = if (pos > 0 && !offline && call != null) ({ useFirst(pr, a.id) }) else null),
+                                                account = AccountRow(ModelRows.logoKey(ModelRows.Provider(pr.id, pr.name, pr.kind, pr.ready, pr.agent)), rowIn, onPick = pick),
                                                 below = { providerForm(a, agent = pr, pos = pos) })
                                         }
                                     }
@@ -720,12 +774,22 @@ private fun ProviderKeyForm(name: String, onCancel: () -> Unit, onSave: (String)
 }
 
 @Composable
-private fun ProviderEditForm(pr: ProviderUsage, onCancel: () -> Unit, onSave: (Map<String, Any?>) -> Unit) {
+private fun ProviderEditForm(
+    pr: ProviderUsage,
+    catalog: List<dev.taskdesk.mobile.api.Model>,
+    modelsLoading: Boolean,
+    onCancel: () -> Unit,
+    onSave: (Map<String, Any?>) -> Unit,
+) {
     val p = LocalPalette.current
     var baseUrl by remember(pr.id) { mutableStateOf(pr.baseUrl.orEmpty()) }
     var key by remember(pr.id) { mutableStateOf(pr.key.orEmpty()) }
     var keyless by remember(pr.id) { mutableStateOf(pr.keyless == true) }
-    var models by remember(pr.id) { mutableStateOf(pr.models.joinToString(" ")) }
+    var selectedModels by remember(pr.id) { mutableStateOf(pr.models) }
+    var query by remember(pr.id) { mutableStateOf("") }
+    val filtered = remember(catalog, selectedModels, query) { ProviderModels.filter(catalog, selectedModels, query) }
+    val customId = remember(catalog, selectedModels, query) { ProviderModels.customCandidate(query, catalog, selectedModels) }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (pr.editableUrl == true) {
             OutlinedTextField(
@@ -748,12 +812,139 @@ private fun ProviderEditForm(pr: ProviderUsage, onCancel: () -> Unit, onSave: (M
                 )
             }
         }
-        OutlinedTextField(
-            models, { models = it }, Modifier.fillMaxWidth(), minLines = 2, maxLines = 4,
-            label = { Text(tr("Models shown first in the model picker (space-separated)")) },
-        )
+        Text(tr("Models shown first in the model picker"), color = p.inkMuted, style = MaterialTheme.typography.labelMedium)
+
+        if (selectedModels.isEmpty()) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .border(1.dp, p.line, RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+            ) {
+                Text(
+                    tr("No pinned models yet. Pick models below to show them first."),
+                    color = p.inkMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        } else {
+            Column(
+                Modifier.fillMaxWidth()
+                    .border(1.dp, p.line, RoundedCornerShape(8.dp)),
+            ) {
+                selectedModels.forEachIndexed { idx, modelId ->
+                    val label = ProviderModels.label(modelId, catalog)
+                    val showId = label != modelId
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "${idx + 1}",
+                            color = p.inkMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.width(18.dp),
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = p.ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (showId) {
+                                Text(modelId, color = p.inkMuted, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        IconButton(
+                            onClick = { selectedModels = ProviderModels.move(selectedModels, idx, -1) },
+                            enabled = idx > 0,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowUp, tr("Move up"), tint = if (idx > 0) p.inkMuted else p.inkFaint, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { selectedModels = ProviderModels.move(selectedModels, idx, 1) },
+                            enabled = idx < selectedModels.lastIndex,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowDown, tr("Move down"), tint = if (idx < selectedModels.lastIndex) p.inkMuted else p.inkFaint, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { selectedModels = ProviderModels.toggle(selectedModels, modelId) },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(Icons.Filled.Close, tr("Remove"), tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    if (idx < selectedModels.lastIndex) HorizontalDivider(color = p.line)
+                }
+            }
+        }
+
+        SearchField(query, { query = it }, tr("Search models or type an ID"))
+        val hitColor = searchHitColor()
+
+        if (modelsLoading && catalog.isEmpty()) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .border(1.dp, p.line, RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SkeletonRows(4)
+            }
+        } else {
+            Column(
+                Modifier.fillMaxWidth()
+                    .heightIn(max = 200.dp)
+                    .border(1.dp, p.line, RoundedCornerShape(8.dp))
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                filtered.forEach { opt ->
+                    val showId = opt.label != opt.id
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (opt.selected) p.bubble else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { selectedModels = ProviderModels.toggle(selectedModels, opt.id) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                            if (opt.selected) {
+                                Icon(Icons.Filled.Check, null, tint = p.ink, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(highlighted(opt.label, query, hitColor), color = p.ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (showId) {
+                                Text(highlighted(opt.id, query, hitColor), color = p.inkMuted, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                if (customId != null) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable {
+                                selectedModels = ProviderModels.addCustom(selectedModels, customId)
+                                query = ""
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, null, tint = p.ink, modifier = Modifier.size(16.dp))
+                        Text(tr("Add “{id}”", "id" to customId), color = p.ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (filtered.isEmpty() && customId == null) {
+                    if (SearchMatch.terms(query).isEmpty()) {
+                        Text(tr("Type a model ID above to add one."), color = p.inkMuted,
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
+                    } else SearchEmpty(query, tr("models"), { query = "" })
+                }
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { onSave(ProviderMenu.editBody(baseUrl, key, keyless, models, pr)) }) { Text(tr("Save")) }
+            Button(onClick = { onSave(ProviderMenu.editBody(baseUrl, key, keyless, selectedModels, pr)) }) { Text(tr("Save")) }
             OutlinedButton(onClick = onCancel) { Text(tr("Cancel")) }
         }
     }
@@ -766,7 +957,7 @@ private data class CapReply(val cap: AccountUsage.Cap? = null, val resumed: Int 
 private fun encPath(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
 /** One item of a card's ⋯ menu. */
-private class MenuEntry(val label: String, val enabled: Boolean = true, val danger: Boolean = false, val run: () -> Unit)
+private class MenuEntry(val label: String, val enabled: Boolean = true, val danger: Boolean = false, val pickAccount: Boolean = false, val run: () -> Unit)
 
 /** A card's ⋯ menu (the web's RowMenu): its items in order, Remove in the danger colour. */
 @Composable
@@ -877,7 +1068,7 @@ private fun SharingEditor(owner: String, sharedWith: List<String>, people: List<
 }
 
 /** Settings › AI providers, the rest of the first block (the web's ModelsPage head): Preferred AI model, Automatic choice
- *  prefers (only with Automatic) and Priority of usage of subscriptions (with two or more ready). The same calls as the
+ *  prefers (only with Automatic) and Priority of usage (with two or more ready). The same calls as the
  *  web: POST /api/use, and routeMode and fallback through /api/settings/personal; the state from /api/providers?fast=1. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -890,6 +1081,10 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
     var mode by remember { mutableStateOf("balanced") }
     var subs by remember { mutableStateOf<List<String>>(emptyList()) }
     var by by remember { mutableStateOf("order") }
+    // Every provider's effective switch mode ("auto": Taskdesk moves a task there by itself, "ask": only after you approve it)
+    // and the person's own saved ones (web/api.ts `Fallback.modes`).
+    var switchModes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var savedModes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var models by remember { mutableStateOf<List<dev.taskdesk.mobile.api.Model>>(emptyList()) }
     var picking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -898,7 +1093,11 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
             use = (o["use"] as? JsonObject)?.let { u -> (u["provider"]?.jsonPrimitive?.contentOrNull ?: "auto") to (u["model"]?.jsonPrimitive?.contentOrNull ?: "auto") } ?: ("auto" to "auto")
             o["routeMode"]?.jsonPrimitive?.contentOrNull?.let { mode = it }
             (o["subscriptions"] as? JsonArray)?.let { a -> subs = a.mapNotNull { it.jsonPrimitive.contentOrNull } }
-            (o["fallback"] as? JsonObject)?.let { f -> f["by"]?.jsonPrimitive?.contentOrNull?.let { by = it } }
+            (o["fallback"] as? JsonObject)?.let { f ->
+                f["by"]?.jsonPrimitive?.contentOrNull?.let { by = it }
+                savedModes = (f["modes"] as? JsonObject)?.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }?.toMap() ?: emptyMap()
+            }
+            (o["switchModes"] as? JsonObject)?.let { m -> switchModes = m.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }.toMap() }
         }.onFailure { error = it.message }
     }
     LaunchedEffect(Unit) {
@@ -967,6 +1166,14 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${i + 1}. ${nameOf(id)}", color = p.ink, modifier = Modifier.weight(1f)) // i18n-ignore: a number and a name
                     run {
+                        val ask = (switchModes[id] ?: "auto") == "ask"
+                        TextButton(onClick = {
+                            val next = if (ask) "auto" else "ask"
+                            switchModes = switchModes + (id to next)
+                            val saved = savedModes + (id to next)
+                            savedModes = saved
+                            save { actions.savePersonal?.invoke("fallback", mapOf("modes" to saved)) }
+                        }, enabled = !offline) { Text(if (ask) tr("Ask first") else tr("Auto")) }
                         fun move(d: Int) {
                             val l = ready.toMutableList(); val j = i + d
                             if (j !in l.indices) return
@@ -980,7 +1187,7 @@ private fun AiModelsTop(actions: SettingsActions, accounts: List<AccountUsage>, 
                     }
                 }
             }
-            Text(if (by == "room") tr("Automatic picks among these, and when one runs out the next takes over: the one with the most usage left (your order breaks ties). Pay-per-use providers and local models only run when you pick them.") else tr("Automatic picks among these, and when one runs out the next takes over: the first one in this order with room. Pay-per-use providers and local models only run when you pick them."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+            Text(if (by == "room") tr("Subscriptions and API keys are equals. Automatic walks down this list, and when one runs out the next one that switches automatically takes over: the one with the most usage left (your order breaks ties). It stops at one that asks first; after you approve it, it goes on in this order.") else tr("Subscriptions and API keys are equals. Automatic walks down this list, and when one runs out the next one that switches automatically takes over. It stops at one that asks first; after you approve it, it goes on in this order. Subscriptions switch automatically by default, API keys ask first."), style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.danger) }
     }
@@ -1015,10 +1222,10 @@ private fun Badge(text: String, bad: Boolean, strong: Boolean = false) {
  * account switch of a task's limit row puts its buttons here (none on the Usage page).
  */
 @Composable
-internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin: (() -> Unit)? = null, menu: (@Composable () -> Unit)? = null, below: @Composable () -> Unit = {}) {
+internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin: (() -> Unit)? = null, menu: (@Composable () -> Unit)? = null, below: @Composable () -> Unit = {}, inUse: Boolean? = null, onPick: (() -> Unit)? = null) {
     val p = LocalPalette.current
-    val state = SettingsRules.rowState(a)
-    UsageCardBox {
+    val state = SettingsRules.rowState(a, inUse = inUse)
+    UsageCardBox(onPick?.let { Modifier.clickable(onClick = it) } ?: Modifier) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1029,6 +1236,8 @@ internal fun AccountCard(a: AccountUsage, onUse: (() -> Unit)? = null, onRelogin
                 AccountMenu.sub(a).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.inkFaint) }
             }
             SettingsRules.rowBadge(state)?.let { b -> Badge(b.text, b.bad, strong = b.strong) }
+            // In use but out of room right now: new tasks still start here and wait (web/inuse.ts).
+            if (inUse == true && state != SettingsRules.RowState.InUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), bad = false, strong = true) }
             menu?.invoke()
         }
         SettingsRules.accountProblem(a)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = p.danger) }
@@ -1078,12 +1287,15 @@ internal fun ProviderCard(
     /** An account row: titled by its email (else its name), its plan below, the agent's logo, In use. */
     account: AccountRow? = null,
     below: @Composable () -> Unit = {},
+    /** A card without account rows (an API key, a local model) that new tasks take. */
+    inUse: Boolean = false,
+    onPick: (() -> Unit)? = null,
 ) {
     val p = LocalPalette.current
     val groups = if (pr.ready) SettingsRules.groups(pr) else emptyList()
     val limit = if (pr.ready) SettingsRules.limit(pr) else null
     val title = pr.email?.takeIf { account != null && it.isNotEmpty() } ?: pr.name.ifBlank { pr.id }
-    UsageCardBox(account?.onPick?.let { Modifier.clickable(onClick = it) } ?: Modifier) {
+    UsageCardBox((account?.onPick ?: onPick)?.let { Modifier.clickable(onClick = it) } ?: Modifier) {
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 if (account != null) {
@@ -1102,7 +1314,14 @@ internal fun ProviderCard(
             if (account != null) {
                 val b = SettingsRules.accountRowBadge(pr, account.inUse)
                 Badge(b.text, b.bad, strong = b.strong)
-            } else Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), bad = !pr.ready || limit != null)
+                // In use but out of room right now: new tasks still start here and wait (web/inuse.ts).
+                if (account.inUse && SettingsRules.rowState(pr, true) != SettingsRules.RowState.InUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), bad = false, strong = true) }
+            } else if (pr.ready && limit == null && inUse) {
+                Badge(tr("In use"), bad = false, strong = true)
+            } else {
+                Badge(if (!pr.ready) tr("Not ready") else if (limit != null) tr("Limited") else tr("Ready"), bad = !pr.ready || limit != null)
+                if (inUse) { Spacer(Modifier.width(6.dp)); Badge(tr("In use"), bad = false, strong = true) }
+            }
             menu?.invoke()
         }
         if (account == null) limit?.resetsAt?.let { Text(tr("Usable again {when}", "when" to RemindTimes.text(it.toLong())), style = MaterialTheme.typography.bodySmall, color = p.inkMuted) }

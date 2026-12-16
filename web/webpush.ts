@@ -96,11 +96,11 @@ export async function clearShown(taskId: string): Promise<void> {
 }
 
 /** A click on a notification while a tab is open: the service worker asks that tab to open the task or page. */
-export function onWebPushOpen(open: (taskId: string | null, url: string | null) => void): () => void {
+export function onWebPushOpen(open: (taskId: string | null, url: string | null, reply: boolean) => void): () => void {
   if (!webPushPossible()) return () => {};
   const on = (e: MessageEvent) => {
-    const d = e.data as { type?: string; taskId?: string | null; url?: string | null } | null;
-    if (d?.type === 'taskdesk-open') open(d.taskId ?? null, d.url ?? null);
+    const d = e.data as { type?: string; taskId?: string | null; url?: string | null; reply?: boolean } | null;
+    if (d?.type === 'taskdesk-open') open(d.taskId ?? null, d.url ?? null, d.reply === true);
   };
   navigator.serviceWorker.addEventListener('message', on);
   return () => navigator.serviceWorker.removeEventListener('message', on);

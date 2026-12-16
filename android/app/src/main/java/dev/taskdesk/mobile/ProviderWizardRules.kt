@@ -3,7 +3,6 @@ package dev.taskdesk.mobile
 import dev.taskdesk.mobile.api.CatalogEntry
 import dev.taskdesk.mobile.api.ProviderStub
 import dev.taskdesk.mobile.api.ProviderUsage
-import java.text.Normalizer
 
 /**
  * Pure rules of the add-provider wizard (web/providerwizard.ts) and a provider card's ⋯ menu (web/ModelsPage.tsx),
@@ -33,19 +32,9 @@ object ProviderWizard {
 
     fun followsSignIn(kind: String): Boolean = kind == "codex" || kind == "antigravity"
 
-    private fun fold(s: String): String =
-        Normalizer.normalize(s.lowercase(), Normalizer.Form.NFKD).replace(Regex("[\\u0300-\\u036f]"), "")
-
     fun visibleEntries(entries: List<CatalogEntry>, more: Boolean, query: String): List<CatalogEntry> {
-        val words = fold(query).split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (words.isNotEmpty()) {
-            val hits = entries.filter { e ->
-                val hay = fold(listOf(e.label, e.hint, e.vendor.orEmpty(), e.agent ?: e.kind).joinToString(" "))
-                words.all { hay.contains(it) }
-            }
-            return hits.sortedByDescending { fold(it.label).startsWith(words[0]) }
-        }
-        return entries.filter { more || it.kind in MAIN_KINDS }
+        if (SearchMatch.terms(query).isEmpty()) return entries.filter { more || it.kind in MAIN_KINDS }
+        return SearchMatch.rank(entries, query) { e -> listOf(tr(e.label), e.label, e.hint, e.vendor, e.agent ?: e.kind) }
     }
 
     fun moreCount(entries: List<CatalogEntry>): Int = entries.count { it.kind !in MAIN_KINDS }
@@ -222,15 +211,17 @@ object ProviderMenu {
      *  `accountRows`): Move up, Move down and Use first (with more than one account), Account email, Sign in / Sign in
      *  again, then what the agent's card had (Add account, Edit, Replace / Enter key), Sharing, Use … first (a shared
      *  server's grants), Remove. There is no card of the agent: every account carries the agent's items. */
-    fun accountItems(a: ProviderUsage, pos: Int, agent: ProviderUsage, viewer: AccountMenu.Viewer, adds: Boolean = false, personName: (String) -> String): List<Item> {
+    fun accountItems(a: ProviderUsage, pos: Int, agent: ProviderUsage, viewer: AccountMenu.Viewer, adds: Boolean = false, inUse: Boolean? = null, personName: (String) -> String): List<Item> {
         val count = agent.accountRows.size
         val base = items(a, emptyList(), viewer, order = agent.accountOrder, adds = adds, personName = personName)
         val out = mutableListOf<Item>()
         if (count > 1) {
             out += Item.MoveUp(disabled = pos == 0)
             out += Item.MoveDown(disabled = pos == count - 1)
-            if (pos > 0) out += Item.UseFirst
+            if (inUse == null && pos > 0) out += Item.UseFirst
         }
+        // "Use for new chats" on every ready account but the one in use, like the web (web/inuse.ts).
+        if (inUse == false && a.ready && SettingsRules.limit(a) == null && SettingsRules.capHit(a) == null) out += Item.UseFirst
         out += base.filterIsInstance<Item.Email>()
         out += base.filterIsInstance<Item.SignIn>()
         out += base.filter { it == Item.AddAccount || it == Item.Edit }
@@ -263,9 +254,13 @@ object ProviderMenu {
         viewer: AccountMenu.Viewer,
         order: List<String>? = null,
         adds: Boolean = false,
+        /** A provider card without account rows: whether it is the one new tasks take (null: not known). */
+        inUse: Boolean? = null,
         personName: (String) -> String,
     ): List<Item> {
         val out = mutableListOf<Item>()
+        // "Use for new chats" on a ready card that is not in use, like the web.
+        if (inUse == false && p.ready && SettingsRules.limit(p) == null && SettingsRules.capHit(p) == null) out += Item.UseFirst
         val grants = p.accountGrants.orEmpty()
         if (viewer.admin && grants.isNotEmpty()) out += Item.Sharing
         val pos = vendorSubs.indexOf(p.id)
@@ -309,14 +304,17 @@ object ProviderMenu {
         Item.Edit -> tr("Edit")
         is Item.Key -> if (item.replace) tr("Replace key") else tr("Enter key")
         Item.Remove -> tr("Remove")
-        Item.UseFirst -> tr("Use first")
+        Item.UseFirst -> tr("Use for new chats")
         Item.AddAccount -> tr("Add account")
         Item.CheckAgain -> tr("Check again")
         is Item.Cap -> if (item.cap.isEmpty()) tr("Usage cap") else tr("Usage cap ({cap})", "cap" to item.cap)
     }
 
-    fun editBody(baseUrl: String, key: String, keyless: Boolean, models: String, provider: ProviderUsage): Map<String, Any?> {
-        val out = mutableMapOf<String, Any?>("models" to ProviderWizard.parseModels(models))
+    fun editBody(baseUrl: String, key: String, keyless: Boolean, models: String, provider: ProviderUsage): Map<String, Any?> =
+        editBody(baseUrl, key, keyless, ProviderWizard.parseModels(models), provider)
+
+    fun editBody(baseUrl: String, key: String, keyless: Boolean, models: List<String>, provider: ProviderUsage): Map<String, Any?> {
+        val out = mutableMapOf<String, Any?>("models" to models)
         if (provider.editableUrl == true) out["baseUrl"] = baseUrl.trim()
         if (provider.kind == "anthropic") {
             out["keyless"] = keyless
@@ -324,5 +322,69 @@ object ProviderMenu {
             if (!keyless && trimmedKey != (provider.key ?: "")) out["key"] = trimmedKey
         }
         return out
+    }
+}
+
+/** Pure rules for editing a provider's pinned models (mirrors web/providermodels.ts). */
+object ProviderModels {
+    data class Option(val id: String, val label: String, val selected: Boolean)
+
+    private val CUSTOM_ID = Regex("^[A-Za-z0-9_.:/@-]+$")
+
+    fun isValidId(raw: String): Boolean {
+        val s = raw.trim()
+        return s.isNotEmpty() && CUSTOM_ID.matches(s)
+    }
+
+    fun label(id: String, catalog: List<dev.taskdesk.mobile.api.Model>): String {
+        val m = catalog.firstOrNull { it.id == id }
+        val l = m?.label?.trim()
+        return if (!l.isNullOrEmpty()) l else id
+    }
+
+    fun toggle(selected: List<String>, id: String): List<String> {
+        val trimmed = id.trim()
+        if (trimmed.isEmpty()) return selected
+        return if (trimmed in selected) selected.filter { it != trimmed } else selected + trimmed
+    }
+
+    fun move(selected: List<String>, index: Int, delta: Int): List<String> {
+        val to = index + delta
+        if (index !in selected.indices || to !in selected.indices) return selected
+        val next = selected.toMutableList()
+        val tmp = next[index]
+        next[index] = next[to]
+        next[to] = tmp
+        return next
+    }
+
+    fun addCustom(selected: List<String>, raw: String): List<String> {
+        val id = raw.trim()
+        if (!isValidId(id) || id in selected) return selected
+        return selected + id
+    }
+
+    fun customCandidate(query: String, catalog: List<dev.taskdesk.mobile.api.Model>, selected: List<String>): String? {
+        val raw = query.trim()
+        if (!isValidId(raw) || raw in selected || catalog.any { it.id == raw }) return null
+        return raw
+    }
+
+    fun filter(
+        catalog: List<dev.taskdesk.mobile.api.Model>,
+        selected: List<String>,
+        query: String,
+        limit: Int = 60,
+    ): List<Option> {
+        val picked = selected.toSet()
+        val items = catalog.filter { it.id.trim().isNotEmpty() }
+        val options = items.map { m -> Option(m.id, m.label?.trim().takeUnless { it.isNullOrEmpty() } ?: m.id, m.id in picked) }
+        if (SearchMatch.terms(query).isEmpty()) return options.sortedBy { it.selected }.take(limit)
+        return options.mapNotNull { o ->
+            SearchMatch.score(listOf(o.label, o.id), query)?.let { o to it }
+        }
+            .sortedWith(compareBy({ it.second }, { !it.first.selected }))
+            .take(limit)
+            .map { it.first }
     }
 }
