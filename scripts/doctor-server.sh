@@ -327,7 +327,7 @@ else
   warn "no automatic reboots for updates (auto-reboot.sh)"
 fi
 if systemctl is-enabled -q taskdesk-backup.timer 2>/dev/null; then
-  last="$(cat "${BACKUP_LAST_OK:-/var/lib/taskdesk-backup.last-ok}" 2>/dev/null)"
+  last="$(cat /var/lib/taskdesk-backup.last-ok 2>/dev/null)"
   # A run can save the snapshot (and last-ok) and still fail, e.g. without the dump of Headscale's database: the unit
   # stays failed until the next good run.
   if systemctl is-failed -q taskdesk-backup.service 2>/dev/null; then bad "the last backup run failed (last good one: ${last:-none}): journalctl -u taskdesk-backup -n 50"
